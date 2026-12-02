@@ -29,6 +29,7 @@ function secret(overrides: Partial<SecretSettingResponse> & Pick<SecretSettingRe
     editable: true,
     environmentVariable: `CODENETIX__${overrides.id}`,
     hint: null,
+    detectedVariable: null,
     ...overrides,
   }
 }

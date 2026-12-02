@@ -95,6 +95,14 @@ Si no quieres tocar variables de entorno, arranca CodeNetix sin `CODENETIX__GitH
    modelos del Proveedor) y solo guarda si todas son válidas. Al terminar, la instancia pasa de modo diagnóstico a
    **Listo sin reiniciar**.
 
+**Conectar con GitHub (recomendado, sin tokens):** en la sección GitHub de la pantalla de configuración pulsa
+**Conectar con GitHub** (opcionalmente, indica una organización). Tu instancia registra su propia GitHub App, eliges los
+repos con casillas en GitHub y CodeNetix trabaja con tokens de instalación de una hora que se renuevan solos (las PRs
+las firma `<app>[bot]`). El token personal queda como alternativa avanzada; `CODENETIX__GitHub__Token` sigue teniendo
+prioridad sobre la app. Si ya tienes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GH_TOKEN` o `GITHUB_TOKEN` en tu equipo,
+`serve` las usa como último recurso (lo del Panel y la app conectada mandan); en Docker hay que pasarlas con
+`-e ANTHROPIC_API_KEY` (y las demás), porque el contenedor no ve las variables de tu PC.
+
 Para cambiar o renovar una clave más adelante, usa el botón **Configuración** de la cabecera del Panel. Las Ejecuciones
 nuevas, las llamadas a GitHub y el Egress Gateway usan la clave nueva al momento; las que ya estaban en marcha terminan
 con la anterior.

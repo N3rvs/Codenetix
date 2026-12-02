@@ -131,6 +131,10 @@ Las issues etiquetadas y los errores de Sentry llegan solos, sin lanzar nada a m
 Quien no es DevOps configura y mantiene CodeNetix desde el Panel, sin variables de entorno ni reinicios, sin perder la seguridad de los secretos.
 **FRs cubiertos:** FR2 (ampliado: claves también desde el Panel), FR4 · **Prioridad:** P1
 
+### Épica 9: Fábrica fácil y abierta
+Cualquiera conecta su GitHub, elige los repos y lanza trabajo sin tokens ni consola. Más adelante, la fábrica se abre a otros lenguajes además de .NET.
+**FRs cubiertos:** FR2 (ampliado: GitHub App propia de la instancia), FR4, FR5 (ampliado: elegir la issue desde el Panel) · **Prioridad:** P1
+
 ## Epic 1: Instalar y obtener una Spec
 
 El usuario arranca CodeNetix con un único comando, lanza `codenetix fix <issue>` y obtiene una Spec técnica de su issue, con configuración segura, modo diagnóstico y control de quién puede activarlo.
@@ -800,3 +804,26 @@ para empezar a usar CodeNetix (y renovar las claves) sin variables de entorno ni
 **Y** una clave definida por variable de entorno o por el archivo de instancia tiene prioridad y aparece como de solo lectura
 **Y** el botón "Configuración" permite rotarlas después; las Ejecuciones nuevas, GitHub y el Egress Gateway usan la clave nueva
 **Y** las claves nunca se devuelven por la API, ni aparecen en logs ni en `RunEvent`; los endpoints exigen `admin-token` y solo existen en `:5000` (FR4, AD-13, AD-17)
+
+## Epic 9: Fábrica fácil y abierta
+
+Cualquiera conecta su GitHub, elige los repos y lanza trabajo sin tokens ni consola. Más adelante, la fábrica se abre a otros lenguajes además de .NET.
+
+### Story 9.1: Conectar con GitHub y elegir repos desde el Panel
+
+Como usuario (o administrador de una organización) que no quiere crear tokens a mano,
+quiero conectar CodeNetix con GitHub con un clic, elegir los repos con casillas y lanzar trabajo eligiendo una issue,
+para empezar sin tokens personales, sin consola y con una credencial que controla la organización.
+
+**Criterios de aceptación:**
+
+**Dado** una instancia sin credenciales de GitHub
+**Cuando** el usuario pulsa "Conectar con GitHub" (opcionalmente, en una organización) y confirma en GitHub
+**Entonces** la instancia registra su propia GitHub App con el *manifest flow* (sin servidor central), guarda sus credenciales cifradas en `/data` y lleva al usuario a la pantalla de GitHub para elegir los repos (FR2)
+**Y** el intercambio solo ocurre con un `state` válido, de un solo uso y de menos de 60 minutos; si no, se vuelve al Panel con un mensaje claro en español y no se guarda nada
+**Y** al volver de la instalación (comprobada con JWT), la instancia pasa de `Diagnostic` a `Ready` sin reiniciar
+**Y** CodeNetix trabaja con tokens de instalación de una hora que se renuevan solos (un solo token aunque lleguen peticiones a la vez) y las PRs las firma `<slug>[bot]`
+**Y** un repo cuyo dueño no tiene la app instalada falla con "La app de GitHub no tiene acceso a owner/repo: añádelo desde «Elegir repos»"
+**Y** `CODENETIX__GitHub__Token` tiene prioridad sobre la app, la app sobre el token guardado en el Panel y este sobre `GH_TOKEN`/`GITHUB_TOKEN` del equipo; el Panel dice cuál manda
+**Y** en "Lanzar trabajo", la pestaña "Mis repos" muestra un selector de repo con búsqueda, sus issues abiertas (sin PRs) y un botón "Arreglar" en cada una; "Pegar enlace" sigue disponible
+**Y** la `pem`, el `client_secret`, el `webhook_secret` y los tokens de instalación nunca se devuelven ni aparecen en logs; solo las dos rutas de vuelta desde GitHub funcionan sin `admin-token` (FR4, AD-13, AD-17)

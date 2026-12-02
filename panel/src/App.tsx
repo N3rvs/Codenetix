@@ -11,6 +11,7 @@ import {
 import {
   cancelRun,
   clearStoredToken,
+  describeGitHubReturn,
   fetchHealth,
   fetchRunDetail,
   fetchRunEvents,
@@ -20,7 +21,9 @@ import {
   loadStoredToken,
   mergeRunEvents,
   saveStoredToken,
+  stripGitHubReturnParams,
   UnauthorizedError,
+  type GitHubReturnNotice,
   type HealthInfo,
 } from './api/client'
 import type { RunEvent, RunState, RunSummary } from './api/generated'
@@ -1051,6 +1054,7 @@ function LivePanel({
       <LaunchWorkModal
         open={launchModalOpen}
         token={token}
+        initialTab="repos"
         onClose={handleCloseLaunchModal}
         onRunLaunched={handleRunLaunched}
         onRefreshRuns={handleRefreshRunsFromModal}
@@ -1069,7 +1073,54 @@ function LivePanel({
   )
 }
 
+/** Aviso de la vuelta desde GitHub (`?github=…`, historia 9.1). */
+export function GitHubReturnBanner({ notice, onDismiss }: { notice: GitHubReturnNotice; onDismiss: () => void }) {
+  return (
+    <div
+      className={notice.kind === 'success' ? 'success-banner github-return-banner' : 'error-banner github-return-banner'}
+      role={notice.kind === 'success' ? 'status' : 'alert'}
+    >
+      <span>{notice.message}</span>
+      <button type="button" className="btn btn-sm" onClick={onDismiss} aria-label="Cerrar aviso">
+        Cerrar
+      </button>
+    </div>
+  )
+}
+
+function readGitHubReturn(): GitHubReturnNotice | null {
+  try {
+    return describeGitHubReturn(window.location.search)
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
+  const [githubNotice, setGitHubNotice] = useState<GitHubReturnNotice | null>(readGitHubReturn)
+
+  // Se muestra una vez y se limpia la URL (recargar no repite el aviso).
+  useEffect(() => {
+    if (!githubNotice) return
+    try {
+      window.history.replaceState(window.history.state, '', stripGitHubReturnParams(window.location.href))
+    } catch {
+      // Sin History API: el aviso se muestra igualmente.
+    }
+    // Solo al montar (el aviso inicial).
+  }, [])
+
+  const notice = githubNotice ? <GitHubReturnBanner notice={githubNotice} onDismiss={() => setGitHubNotice(null)} /> : null
+
+  return (
+    <>
+      {notice}
+      <AppContent />
+    </>
+  )
+}
+
+function AppContent() {
   const [healthState, setHealthState] = useState<HealthViewState>({ kind: 'loading' })
   const [token, setToken] = useState<string | null>(() => loadStoredToken())
   const [initialRuns, setInitialRuns] = useState<RunSummary[] | null>(null)

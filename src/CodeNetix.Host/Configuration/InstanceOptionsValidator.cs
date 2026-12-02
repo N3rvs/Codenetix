@@ -9,6 +9,9 @@ internal static class InstanceOptionsValidator
     public const string MissingGitHubToken =
         "Falta el token de GitHub: pégalo en Configuración del Panel o define la variable CODENETIX__GitHub__Token.";
 
+    public const string MissingGitHubAppInstallation =
+        "La app de GitHub está conectada, pero aún no está instalada en ninguna cuenta: pulsa «Elegir repos» en Configuración del Panel.";
+
     public const string MissingProviderApiKey =
         "Falta la key de al menos un Proveedor: pégala en Configuración del Panel o define la variable CODENETIX__Providers__<Nombre>__ApiKey (por ejemplo, CODENETIX__Providers__Anthropic__ApiKey).";
 
@@ -94,7 +97,15 @@ internal static class InstanceOptionsValidator
 
         if (string.IsNullOrWhiteSpace(options.GitHub?.Token))
         {
-            reasons.Add(MissingGitHubToken);
+            switch (options.GitHub?.AppState ?? GitHubAppSetupState.None)
+            {
+                case GitHubAppSetupState.None:
+                    reasons.Add(MissingGitHubToken);
+                    break;
+                case GitHubAppSetupState.Pending:
+                    reasons.Add(MissingGitHubAppInstallation);
+                    break;
+            }
         }
 
         if (options.Providers is null || !options.Providers.Values.Any(p => !string.IsNullOrWhiteSpace(p?.ApiKey)))

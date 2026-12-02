@@ -1,6 +1,12 @@
 import type {
   CancelRunResponse,
+  CreateGitHubAppManifestRequest,
   EventResponse,
+  GitHubAppDisconnectResponse,
+  GitHubAppManifestResponse,
+  GitHubConnectionResponse,
+  GitHubIssueResponse,
+  GitHubRepositoryResponse,
   IgnoredEventSummary,
   ProblemDetails,
   RunEvent,
@@ -415,6 +421,169 @@ export async function updateSecrets(
   }
 
   return (await response.json()) as SecretsSettingsResponse
+}
+
+// --- Conectar con GitHub y «Mis repos» (historia 9.1) -------------------------------------------
+
+export const GITHUB_CONNECTION_URL = '/api/github/connection'
+export const GITHUB_MANIFEST_URL = '/api/github/app/manifest'
+export const GITHUB_APP_URL = '/api/github/app'
+export const GITHUB_REPOSITORIES_URL = '/api/github/repositories'
+
+async function authorizedJson<T>(token: string, url: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (response.status === 401) {
+    throw new UnauthorizedError()
+  }
+
+  if (!response.ok) {
+    throw new ApiHttpError(response.status, await readProblemDetail(response))
+  }
+
+  return (await response.json()) as T
+}
+
+/** Modo de credencial, origen del token, app conectada e instalaciones (nunca secretos). */
+export function fetchGitHubConnection(token: string, signal?: AbortSignal): Promise<GitHubConnectionResponse> {
+  return authorizedJson<GitHubConnectionResponse>(token, GITHUB_CONNECTION_URL, { signal })
+}
+
+/** Manifest de la app de esta instancia; `origin` es `window.location.origin` (el Host lo valida). */
+export function createGitHubAppManifest(
+  token: string,
+  request: CreateGitHubAppManifestRequest,
+  signal?: AbortSignal,
+): Promise<GitHubAppManifestResponse> {
+  const organization = request.organization?.trim() || null
+  return authorizedJson<GitHubAppManifestResponse>(token, GITHUB_MANIFEST_URL, {
+    method: 'POST',
+    signal,
+    body: JSON.stringify({ organization, origin: request.origin }),
+  })
+}
+
+/** Olvida la app en esta instancia; devuelve la página de GitHub donde borrarla. */
+export function disconnectGitHubApp(token: string, signal?: AbortSignal): Promise<GitHubAppDisconnectResponse> {
+  return authorizedJson<GitHubAppDisconnectResponse>(token, GITHUB_APP_URL, { method: 'DELETE', signal })
+}
+
+export function fetchGitHubRepositories(token: string, signal?: AbortSignal): Promise<GitHubRepositoryResponse[]> {
+  return authorizedJson<GitHubRepositoryResponse[]>(token, GITHUB_REPOSITORIES_URL, { signal })
+}
+
+export function fetchGitHubIssues(
+  token: string,
+  owner: string,
+  repo: string,
+  signal?: AbortSignal,
+): Promise<GitHubIssueResponse[]> {
+  return authorizedJson<GitHubIssueResponse[]>(
+    token,
+    `${GITHUB_REPOSITORIES_URL}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`,
+    { signal },
+  )
+}
+
+/** Lo mínimo de `document` que hace falta para enviar el formulario (inyectable en pruebas). */
+export interface FormDocument {
+  createElement(tagName: 'form' | 'input'): HTMLElement
+  body: { appendChild(node: HTMLElement): unknown }
+}
+
+/**
+ * Envía a GitHub el formulario `POST` del manifest flow (creado al vuelo): GitHub muestra «Create GitHub App» y vuelve
+ * a `/api/github/app/callback` con el `code` y el `state`.
+ */
+export function submitManifestForm(postUrl: string, manifest: string, doc: FormDocument = document): void {
+  if (!isSafeHttpUrl(postUrl)) {
+    throw new Error('La dirección de GitHub no es válida.')
+  }
+  const form = doc.createElement('form') as HTMLFormElement
+  form.method = 'post'
+  form.action = postUrl
+  form.style.display = 'none'
+  const field = doc.createElement('input') as HTMLInputElement
+  field.type = 'hidden'
+  field.name = 'manifest'
+  field.value = manifest
+  form.appendChild(field)
+  doc.body.appendChild(form)
+  form.submit()
+}
+
+/** Mensajes de la vuelta desde GitHub (`/?github=…`). Códigos fijos del Host; nunca texto de GitHub. */
+export const GITHUB_RETURN_MESSAGES: Record<string, string> = {
+  connected: 'GitHub conectado. Ya puedes elegir un repo y lanzar trabajo desde «Lanzar trabajo».',
+  state:
+    'La conexión con GitHub ha caducado o ya se usó. Vuelve a pulsar «Conectar con GitHub» (tienes una hora para completarla).',
+  exchange: 'GitHub no ha aceptado el registro de la app (el código caducó o ya se usó). Vuelve a intentarlo.',
+  unavailable: 'GitHub no responde ahora mismo. Vuelve a intentarlo en unos minutos.',
+  conflict: 'Ya hay una app de GitHub conectada en esta instancia. Desconéctala antes de crear otra.',
+  storage: 'No se han podido guardar las credenciales en el directorio de datos: comprueba que admite escritura.',
+  installation: 'Esa instalación no es de la app de esta instancia. Pulsa «Elegir repos» desde Configuración.',
+  busy: 'GitHub se está comprobando ahora mismo. Espera unos segundos y recarga la página.',
+  requested:
+    'Has solicitado la instalación; un administrador de la organización tiene que aprobarla en GitHub. Cuando la apruebe, pulsa «Elegir repos» o recarga Configuración.',
+}
+
+/** Slug de app que el Host puede añadir (`&app=`) cuando la app quedó creada en GitHub pero no guardada aquí. */
+const APP_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/
+
+/** Aviso para borrar en GitHub la app que ha quedado huérfana (tras `storage` o `conflict` en la vuelta). */
+export function orphanAppAdvice(slug: string | null): string {
+  const which = slug ? `la app «${slug}»` : 'la app que acabas de crear'
+  return ` GitHub ya ha creado ${which}, pero esta instancia no la usa: bórrala en GitHub (Settings → Developer settings → GitHub Apps) para no dejarla huérfana.`
+}
+
+export interface GitHubReturnNotice {
+  kind: 'success' | 'error'
+  message: string
+}
+
+/** Interpreta `?github=connected` o `?github=error&reason=…`; `null` si la URL no viene de GitHub. */
+export function describeGitHubReturn(search: string): GitHubReturnNotice | null {
+  const params = new URLSearchParams(search)
+  const github = params.get('github')
+  if (github === 'connected') {
+    return { kind: 'success', message: GITHUB_RETURN_MESSAGES.connected }
+  }
+  if (github === 'error') {
+    const reason = params.get('reason') ?? ''
+    const known = Object.prototype.hasOwnProperty.call(GITHUB_RETURN_MESSAGES, reason) && reason !== 'connected'
+    let message = known ? GITHUB_RETURN_MESSAGES[reason] : 'No se ha podido conectar con GitHub. Vuelve a intentarlo.'
+    if (reason === 'storage' || reason === 'conflict') {
+      const slug = params.get('app')
+      message += orphanAppAdvice(slug && APP_SLUG_PATTERN.test(slug) ? slug : null)
+    }
+    return { kind: reason === 'requested' ? 'success' : 'error', message }
+  }
+  return null
+}
+
+/** La URL sin `github` ni `reason` (para limpiarla con `history.replaceState`). */
+export function stripGitHubReturnParams(href: string): string {
+  const url = new URL(href)
+  url.searchParams.delete('github')
+  url.searchParams.delete('reason')
+  url.searchParams.delete('app')
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
+/** Filtro del selector de repos: por nombre completo, sin distinguir mayúsculas. */
+export function filterRepositories(
+  repositories: readonly GitHubRepositoryResponse[],
+  query: string,
+): GitHubRepositoryResponse[] {
+  const needle = query.trim().toLowerCase()
+  return needle ? repositories.filter((r) => r.fullName.toLowerCase().includes(needle)) : [...repositories]
 }
 
 export type WaitForEventRunResult =

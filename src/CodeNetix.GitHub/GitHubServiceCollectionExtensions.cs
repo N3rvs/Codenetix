@@ -15,7 +15,8 @@ public static class GitHubServiceCollectionExtensions
     /// <summary>
     /// Registra el módulo GitHub: <see cref="IGitHubIdentity"/>, <see cref="IRepositoryPermissions"/>,
     /// <see cref="IRepositoryWorkspace"/>, <see cref="IIssueReader"/>, <see cref="IIssueNotifier"/>,
-    /// <see cref="IPullRequestPublisher"/>, <see cref="ILabeledIssueSource"/> e <see cref="ISentryTrackingIssues"/> (AD-8: ningún otro módulo llama a la API ni clona), más su
+    /// <see cref="IPullRequestPublisher"/>, <see cref="ILabeledIssueSource"/>, <see cref="ISentryTrackingIssues"/>,
+    /// <see cref="IGitHubAppSetup"/> e <see cref="IGitHubRepositoryBrowser"/> (historia 9.1) (AD-8: ningún otro módulo llama a la API ni clona), más su
     /// <c>DbContext</c> y su <see cref="IModuleDatabase"/> (<c>gh</c>). Necesita <see cref="IDatabaseConnection"/>
     /// (Persistence) e <see cref="ISecretRedactor"/> (Host). Las <see cref="GitHubOptions"/> las enlaza Host
     /// (incluido <see cref="GitHubOptions.WorkspacesDirectory"/>).
@@ -30,7 +31,14 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IModuleDatabase, GitHubModuleDatabase>();
         services.AddOptions<GitHubOptions>();
+        services.TryAddSingleton(sp => new GitHubCredentials(
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GitHubOptions>>(),
+            sp.GetRequiredService<ISecretRedactor>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<GitHubApiClient>();
+        services.TryAddSingleton<GitHubAppConnection>();
+        services.TryAddSingleton<IGitHubAppSetup>(sp => sp.GetRequiredService<GitHubAppConnection>());
+        services.TryAddSingleton<IGitHubRepositoryBrowser>(sp => sp.GetRequiredService<GitHubAppConnection>());
         services.TryAddSingleton<GitSafetyGuard>();
         services.TryAddSingleton<IGitHubIdentity, GitHubIdentity>();
         services.TryAddSingleton<IRepositoryPermissions, RepositoryPermissions>();

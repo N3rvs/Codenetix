@@ -10,6 +10,11 @@ export interface CancelRunResponse {
 
 export type ConfigSource = "file" | "defaults"
 
+export interface CreateGitHubAppManifestRequest {
+  organization: string | null
+  origin: string | null
+}
+
 export interface EventResponse {
   eventId: string
   status: string
@@ -18,6 +23,62 @@ export interface EventResponse {
 }
 
 export type FailureReason = "InvalidRepoConfig" | "CloneFailed" | "NotAutomatable" | "SchemaInvalid" | "TestsFailed" | "ReviewRejected" | "ReviewRoundsExhausted" | "BudgetExceeded" | "Timeout" | "HostRestarted" | "StageError" | null
+
+export interface GitHubAppDisconnectResponse {
+  settingsUrl: string
+}
+
+export interface GitHubAppManifestResponse {
+  postUrl: string
+  manifest: string
+  state: string
+}
+
+export interface GitHubAppResponse {
+  slug: string
+  account: string
+  accountType: string
+  htmlUrl: string
+  installUrl: string
+  settingsUrl: string
+  installed: boolean
+}
+
+export interface GitHubConnectionResponse {
+  mode: string
+  tokenSource: SecretSource
+  tokenVariable: string | null
+  panelTokenIgnored: boolean
+  app: null | GitHubAppResponse
+  installations: GitHubInstallationResponse[]
+  installationsError: string | null
+}
+
+export interface GitHubInstallationResponse {
+  id: number
+  account: string
+  accountType: string
+  allRepositories: boolean
+  suspended: boolean
+  manageUrl: string
+}
+
+export interface GitHubIssueResponse {
+  number: number
+  title: string
+  htmlUrl: string
+  labels: string[]
+  updatedAt: string
+}
+
+export interface GitHubRepositoryResponse {
+  fullName: string
+  owner: string
+  name: string
+  private: boolean
+  defaultBranch: string
+  htmlUrl: string
+}
 
 export interface IgnoredEventSummary {
   eventId: string
@@ -382,9 +443,10 @@ export interface SecretSettingResponse {
   editable: boolean
   environmentVariable: string
   hint: string | null
+  detectedVariable: string | null
 }
 
-export type SecretSource = "None" | "Environment" | "ConfigFile" | "Panel"
+export type SecretSource = "None" | "Environment" | "ConfigFile" | "Panel" | "StandardVariable"
 
 export interface SecretsSettingsResponse {
   status: string

@@ -232,6 +232,19 @@ internal sealed class LimitsInstanceOptions
     public decimal? BudgetUsd { get; set; }
 }
 
+/// <summary>GitHub App de la instancia (historia 9.1).</summary>
+internal enum GitHubAppSetupState
+{
+    /// <summary>Sin app (o la ignora un token en <c>CODENETIX__GitHub__Token</c>/YAML).</summary>
+    None,
+
+    /// <summary>Registrada, pero aún sin ninguna instalación comprobada.</summary>
+    Pending,
+
+    /// <summary>Registrada e instalada al menos en una cuenta.</summary>
+    Installed,
+}
+
 internal sealed class GitHubInstanceOptions
 {
     public const string SectionName = InstanceOptions.SectionName + ":GitHub";
@@ -242,6 +255,12 @@ internal sealed class GitHubInstanceOptions
 
     /// <summary><c>CODENETIX__GitHub__Token</c>.</summary>
     public string? Token { get; set; }
+
+    /// <summary>
+    /// Estado de la GitHub App conectada desde el Panel (historia 9.1). Lo fija Host al superponer lo guardado; nunca se
+    /// enlaza desde la configuración (setter no público).
+    /// </summary>
+    public GitHubAppSetupState AppState { get; internal set; }
 
     /// <summary>
     /// <c>CODENETIX__GitHub__WebhookSecret</c>: secreto del webhook de GitHub (FR-7). Sin valor, <c>:5001/webhooks/github</c>

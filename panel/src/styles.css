@@ -1426,3 +1426,151 @@ a {
   font-size: 0.76rem;
   color: var(--text-muted);
 }
+/* Historia 9.1: Conectar con GitHub y «Mis repos». */
+.github-connection {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  padding: 14px 16px;
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.github-connection h3,
+.issue-picker h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.github-connect,
+.github-connected {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.github-connect label,
+.repo-picker label {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.github-connect input,
+.repo-picker input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 8px 10px;
+  font: inherit;
+}
+
+.github-connect input:focus,
+.repo-picker input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.github-installations {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.github-connection a,
+.issue-row a {
+  color: var(--accent);
+}
+
+a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.secret-advanced {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.secret-advanced summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.github-return-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(640px, calc(100vw - 32px));
+}
+
+.repo-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.repo-picker-list,
+.issue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.repo-option {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  padding: 8px 10px;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.repo-option:hover,
+.repo-option.selected {
+  background: var(--accent-soft);
+}
+
+.issue-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.issue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.issue-row-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

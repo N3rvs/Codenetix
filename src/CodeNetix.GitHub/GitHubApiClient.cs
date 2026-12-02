@@ -45,15 +45,23 @@ internal sealed class GitHubApiClient : IDisposable
     // Se lee en cada petición (no se copia el valor): en serve el token se puede cambiar desde el Panel (historia 8.1).
     private readonly IOptions<GitHubOptions> _options;
     private readonly GitSafetyGuard _safetyGuard;
+    private readonly GitHubCredentials _credentials;
+    private readonly GitHubCredentials? _ownedCredentials;
 
     public GitHubApiClient(IOptions<GitHubOptions> options)
         : this(options, new GitSafetyGuard(NullLogger<GitSafetyGuard>.Instance), DefaultTimeout)
     {
     }
 
-    [ActivatorUtilitiesConstructor]
     public GitHubApiClient(IOptions<GitHubOptions> options, GitSafetyGuard safetyGuard)
         : this(options, safetyGuard, DefaultTimeout)
+    {
+    }
+
+    /// <summary>Composición: el proveedor de credenciales compartido (modo <c>Token</c> o <c>App</c>, historia 9.1).</summary>
+    [ActivatorUtilitiesConstructor]
+    public GitHubApiClient(IOptions<GitHubOptions> options, GitSafetyGuard safetyGuard, GitHubCredentials credentials)
+        : this(options, safetyGuard, DefaultTimeout, credentials)
     {
     }
 
@@ -62,12 +70,22 @@ internal sealed class GitHubApiClient : IDisposable
     {
     }
 
-    internal GitHubApiClient(IOptions<GitHubOptions> options, GitSafetyGuard safetyGuard, TimeSpan timeout)
+    internal GitHubApiClient(IOptions<GitHubOptions> options, GitSafetyGuard safetyGuard, TimeSpan timeout, GitHubCredentials? credentials = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(safetyGuard);
         _options = options;
         _safetyGuard = safetyGuard;
+        if (credentials is null)
+        {
+            _ownedCredentials = new GitHubCredentials(options);
+            _credentials = _ownedCredentials;
+        }
+        else
+        {
+            _credentials = credentials;
+        }
+
         _http = new HttpClient(new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
@@ -78,12 +96,22 @@ internal sealed class GitHubApiClient : IDisposable
         };
     }
 
+    /// <summary>Proveedor de credenciales en uso.</summary>
+    internal GitHubCredentials Credentials => _credentials;
+
     /// <summary>
     /// <c>GET {ApiUrl}/{relativePath}</c>. Lanza <see cref="GitHubUnavailableException"/> ante red caída,
     /// timeout, cuerpo no JSON, redirección a otro host o falta de token.
     /// </summary>
     public Task<GitHubResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Get, relativePath, null, null, cancellationToken);
+
+    /// <summary>
+    /// <c>GET</c> con el token de la instalación <paramref name="installationId"/> de la app activa (p. ej.
+    /// <c>installation/repositories</c>, que no lleva dueño en la ruta). Solo en modo <c>App</c>.
+    /// </summary>
+    public Task<GitHubResponse> GetAsInstallationAsync(long installationId, string relativePath, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Get, relativePath, null, null, cancellationToken, installationId);
 
     /// <summary>
     /// <c>GET</c> condicional: con <paramref name="ifNoneMatch"/> envía <c>If-None-Match</c> y un <c>304</c> vuelve con
@@ -103,7 +131,7 @@ internal sealed class GitHubApiClient : IDisposable
         return SendAsync(HttpMethod.Post, relativePath, JsonSerializer.SerializeToUtf8Bytes(payload), null, cancellationToken);
     }
 
-    private async Task<GitHubResponse> SendAsync(HttpMethod method, string relativePath, byte[]? jsonBody, string? ifNoneMatch, CancellationToken cancellationToken)
+    private async Task<GitHubResponse> SendAsync(HttpMethod method, string relativePath, byte[]? jsonBody, string? ifNoneMatch, CancellationToken cancellationToken, long? installationId = null)
     {
         if (IsMergeEndpointPath(relativePath))
         {
@@ -111,7 +139,22 @@ internal sealed class GitHubApiClient : IDisposable
         }
 
         var settings = _options.Value;
-        var token = settings.Token?.Trim();
+
+        // Historia 9.1: el token sale del proveedor de credenciales (modo Token: el de siempre; modo App: el de la
+        // instalación del dueño del repositorio de la ruta). Ver OwnerOf.
+        string? token;
+        if (installationId is { } id)
+        {
+            token = settings.App is { } app
+                ? await _credentials.GetInstallationTokenAsync(app, id, cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+        else
+        {
+            var (owner, repo) = OwnerOf(relativePath);
+            token = await _credentials.GetTokenAsync(owner, repo, cancellationToken).ConfigureAwait(false);
+        }
+
         if (string.IsNullOrEmpty(token))
         {
             throw new GitHubUnavailableException(InvalidTokenReason);
@@ -144,6 +187,12 @@ internal sealed class GitHubApiClient : IDisposable
 
                     response.Dispose();
                     response = await SendOnceAsync(method, target, jsonBody, ifNoneMatch, token, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized && settings.App is not null)
+                {
+                    // Token de instalación revocado antes de tiempo: la siguiente llamada pide otro.
+                    _credentials.Invalidate(token);
                 }
 
                 return await ReadAsync(response, cancellationToken).ConfigureAwait(false);
@@ -179,7 +228,39 @@ internal sealed class GitHubApiClient : IDisposable
         };
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _http.Dispose();
+        _ownedCredentials?.Dispose();
+    }
+
+    /// <summary>
+    /// Dueño y repositorio de una ruta relativa de la API: <c>repos/{owner}/{repo}/…</c> → (<c>owner</c>, <c>repo</c>).
+    /// Todas las llamadas del módulo a repositorios usan esa forma (issues, comentarios, etiquetas, PRs, permisos); el resto
+    /// (<c>user</c>, <c>user/repos</c>) no tiene dueño y en modo <c>App</c> no se puede hacer con un token de instalación.
+    /// </summary>
+    internal static (string? Owner, string? Repo) OwnerOf(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return (null, null);
+        }
+
+        var path = relativePath.Trim().TrimStart('/');
+        var cut = path.IndexOfAny(['?', '#']);
+        if (cut >= 0)
+        {
+            path = path[..cut];
+        }
+
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 3 || !string.Equals(segments[0], "repos", StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, null);
+        }
+
+        return (Uri.UnescapeDataString(segments[1]), Uri.UnescapeDataString(segments[2]));
+    }
 
     private async Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, Uri uri, byte[]? jsonBody, string? ifNoneMatch, string token, CancellationToken cancellationToken)
     {

@@ -491,6 +491,294 @@
           }
         }
       }
+    },
+    "/api/github/connection": {
+      "get": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "GetGitHubConnection",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubConnectionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/app/manifest": {
+      "post": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "CreateGitHubAppManifest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateGitHubAppManifestRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAppManifestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/app/callback": {
+      "get": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "GitHubAppCallback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Found"
+          }
+        }
+      }
+    },
+    "/api/github/app/installed": {
+      "get": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "GitHubAppInstalled",
+        "parameters": [
+          {
+            "name": "installation_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "setup_action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Found"
+          }
+        }
+      }
+    },
+    "/api/github/app": {
+      "delete": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "DisconnectGitHubApp",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAppDisconnectResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/repositories": {
+      "get": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "ListGitHubRepositories",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubRepositoryResponse"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/github/repositories/{owner}/{repo}/issues": {
+      "get": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "ListGitHubIssues",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GitHubIssueResponse"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -524,6 +812,27 @@
           "file",
           "defaults"
         ]
+      },
+      "CreateGitHubAppManifestRequest": {
+        "required": [
+          "organization",
+          "origin"
+        ],
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "origin": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
       },
       "EventResponse": {
         "required": [
@@ -571,6 +880,225 @@
           "StageError",
           null
         ]
+      },
+      "GitHubAppDisconnectResponse": {
+        "required": [
+          "settingsUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "settingsUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "GitHubAppManifestResponse": {
+        "required": [
+          "postUrl",
+          "manifest",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "postUrl": {
+            "type": "string"
+          },
+          "manifest": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "GitHubAppResponse": {
+        "required": [
+          "slug",
+          "account",
+          "accountType",
+          "htmlUrl",
+          "installUrl",
+          "settingsUrl",
+          "installed"
+        ],
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          },
+          "accountType": {
+            "type": "string"
+          },
+          "htmlUrl": {
+            "type": "string"
+          },
+          "installUrl": {
+            "type": "string"
+          },
+          "settingsUrl": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GitHubConnectionResponse": {
+        "required": [
+          "mode",
+          "tokenSource",
+          "tokenVariable",
+          "panelTokenIgnored",
+          "app",
+          "installations",
+          "installationsError"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "tokenSource": {
+            "$ref": "#/components/schemas/SecretSource"
+          },
+          "tokenVariable": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "panelTokenIgnored": {
+            "type": "boolean"
+          },
+          "app": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GitHubAppResponse"
+              }
+            ]
+          },
+          "installations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubInstallationResponse"
+            }
+          },
+          "installationsError": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "GitHubInstallationResponse": {
+        "required": [
+          "id",
+          "account",
+          "accountType",
+          "allRepositories",
+          "suspended",
+          "manageUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "account": {
+            "type": "string"
+          },
+          "accountType": {
+            "type": "string"
+          },
+          "allRepositories": {
+            "type": "boolean"
+          },
+          "suspended": {
+            "type": "boolean"
+          },
+          "manageUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "GitHubIssueResponse": {
+        "required": [
+          "number",
+          "title",
+          "htmlUrl",
+          "labels",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "number": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "htmlUrl": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GitHubRepositoryResponse": {
+        "required": [
+          "fullName",
+          "owner",
+          "name",
+          "private",
+          "defaultBranch",
+          "htmlUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "defaultBranch": {
+            "type": "string"
+          },
+          "htmlUrl": {
+            "type": "string"
+          }
+        }
       },
       "IgnoredEventSummary": {
         "required": [
@@ -2258,7 +2786,8 @@
           "source",
           "editable",
           "environmentVariable",
-          "hint"
+          "hint",
+          "detectedVariable"
         ],
         "type": "object",
         "properties": {
@@ -2282,6 +2811,12 @@
               "null",
               "string"
             ]
+          },
+          "detectedVariable": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2290,7 +2825,8 @@
           "None",
           "Environment",
           "ConfigFile",
-          "Panel"
+          "Panel",
+          "StandardVariable"
         ]
       },
       "SecretsSettingsResponse": {
@@ -2594,6 +3130,9 @@
     },
     {
       "name": "ConfigureSecretsEndpoint"
+    },
+    {
+      "name": "ConnectGitHubEndpoint"
     }
   ]
 }

@@ -104,6 +104,8 @@ internal sealed partial class PullRequestPublisher(
         {
             pushed = await workspace.CommitAndPushBranchAsync(
                 request.RunId,
+                request.Owner,
+                request.Repo,
                 request.BaseSha,
                 branchName,
                 request.CommitMessage,

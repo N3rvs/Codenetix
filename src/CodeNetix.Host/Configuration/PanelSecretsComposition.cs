@@ -31,11 +31,26 @@ internal static class PanelSecretsComposition
         services.AddOptions<InstanceOptions>()
             .PostConfigure<PanelSecretStore, IConfiguration>((instance, store, configuration) =>
                 PanelSecretCatalog.Apply(instance, store.Current, configuration));
+        // Precedencia de la credencial de GitHub (historia 9.1): CODENETIX__GitHub__Token/YAML > app conectada > token del
+        // Panel > GH_TOKEN/GITHUB_TOKEN del equipo.
         services.AddOptions<GitHubOptions>()
             .PostConfigure<PanelSecretStore, IConfiguration>((gitHub, store, configuration) =>
             {
-                if (store.Current.Get(PanelSecretId.GitHubToken) is { } token
-                    && !PanelSecretCatalog.IsSetByConfiguration(configuration, PanelSecretId.GitHubToken))
+                gitHub.UseApp(null);
+                if (PanelSecretCatalog.IsSetByConfiguration(configuration, PanelSecretId.GitHubToken))
+                {
+                    return;
+                }
+
+                var panel = store.Current;
+                if (panel.GitHubApp is { } app)
+                {
+                    gitHub.Token = null;
+                    gitHub.UseApp(app.Credentials);
+                    return;
+                }
+
+                if ((panel.Get(PanelSecretId.GitHubToken) ?? PanelSecretCatalog.StandardValue(configuration, PanelSecretId.GitHubToken)?.Value) is { } token)
                 {
                     gitHub.Token = token;
                 }
@@ -49,9 +64,17 @@ internal static class PanelSecretsComposition
         // Sustituye al de la composición común (el último registro gana): mismo redactor, más las claves guardadas.
         services.AddSingleton(sp =>
         {
-            var redactor = new SecretRedactor(sp.GetRequiredService<IConfiguration>());
+            var configuration = sp.GetRequiredService<IConfiguration>();
+            var redactor = new SecretRedactor(configuration);
             redactor.AddSecrets(sp.GetRequiredService<PanelSecretStore>().Current.Values);
+
+            // Variables estándar del equipo con formato válido (historia 9.1): desde el arranque.
+            redactor.AddSecrets(PanelSecretCatalog.All
+                .Select(id => PanelSecretCatalog.StandardValue(configuration, id)?.Value)
+                .OfType<string>());
             return redactor;
         });
+
+        services.AddSingleton<GitHubConnectionService>();
     }
 }

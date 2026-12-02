@@ -194,7 +194,16 @@ internal sealed class CodeNetixFactory(
         }
     }
 
-    /// <summary>Instantánea del entorno (con el mismo prefijo) sin ninguna clave <c>CODENETIX</c>.</summary>
+    /// <summary>
+    /// Variables estándar del equipo que <c>serve</c> usa como respaldo (historia 9.1): las del PC que ejecuta las pruebas no
+    /// deben colarse (los tests que las necesitan las pasan en <c>settings</c>).
+    /// </summary>
+    private static readonly HashSet<string> StandardVariables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN",
+    };
+
+    /// <summary>Instantánea del entorno (con el mismo prefijo) sin ninguna clave <c>CODENETIX</c> ni variables estándar de claves.</summary>
     private static Dictionary<string, string?> EnvironmentWithoutCodeNetix(string? prefix)
     {
         var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -212,7 +221,7 @@ internal sealed class CodeNetixFactory(
             }
 
             key = key.Replace("__", ConfigurationPath.KeyDelimiter, StringComparison.Ordinal);
-            if (key.StartsWith("CODENETIX", StringComparison.OrdinalIgnoreCase))
+            if (key.StartsWith("CODENETIX", StringComparison.OrdinalIgnoreCase) || StandardVariables.Contains(key))
             {
                 continue;
             }

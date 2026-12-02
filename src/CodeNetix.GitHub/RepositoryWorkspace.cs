@@ -32,6 +32,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     private readonly ILogger<RepositoryWorkspace> logger;
     private readonly GitSafetyGuard _safetyGuard;
     private readonly ISecretRedactor? _redactor;
+    private readonly GitHubCredentials? _credentials;
 
     public RepositoryWorkspace(IOptions<GitHubOptions> options, ILogger<RepositoryWorkspace> logger)
         : this(options, logger, new GitSafetyGuard(NullLogger<GitSafetyGuard>.Instance), redactor: null)
@@ -43,12 +44,37 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         IOptions<GitHubOptions> options,
         ILogger<RepositoryWorkspace> logger,
         GitSafetyGuard safetyGuard,
-        ISecretRedactor? redactor = null)
+        ISecretRedactor? redactor = null,
+        GitHubCredentials? credentials = null)
     {
         this.options = options;
         this.logger = logger;
         _safetyGuard = safetyGuard ?? throw new ArgumentNullException(nameof(safetyGuard));
         _redactor = redactor;
+        _credentials = credentials;
+    }
+
+    /// <summary>
+    /// Token para clonar o hacer push de <paramref name="owner"/>/<paramref name="repo"/> (historia 9.1): el del proveedor de
+    /// credenciales (modo <c>Token</c> u <c>App</c>) o, sin proveedor (pruebas), el de las opciones. Un fallo del proveedor
+    /// (p. ej. la app no está instalada para ese dueño) se convierte en la excepción de <paramref name="fail"/>.
+    /// </summary>
+    private async Task<string?> TokenForAsync(string? owner, string? repo, Func<string, Exception> fail, CancellationToken cancellationToken)
+    {
+        if (_credentials is null)
+        {
+            var configured = options.Value.Token?.Trim();
+            return string.IsNullOrEmpty(configured) ? null : configured;
+        }
+
+        try
+        {
+            return await _credentials.GetTokenAsync(owner, repo, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GitHubUnavailableException ex)
+        {
+            throw fail(ex.Message);
+        }
     }
 
     public const string RepoConfigFileName = "codenetix.yml";
@@ -200,8 +226,19 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     /// los cambios sincronizados en el árbol de trabajo (verificando ausencia de <c>.git</c> y secretos) y hace push
     /// validado por <see cref="GitSafetyGuard"/> usando <c>http.extraHeader</c> efímero (AD-8).
     /// </summary>
+    internal Task<PushedBranch> CommitAndPushBranchAsync(
+        Guid runId,
+        string baseSha,
+        string branchName,
+        string commitMessage,
+        CancellationToken cancellationToken) =>
+        CommitAndPushBranchAsync(runId, owner: null, repo: null, baseSha, branchName, commitMessage, cancellationToken);
+
+    /// <summary>Como la otra sobrecarga, con el repositorio de destino (necesario en modo <c>App</c> para elegir la instalación).</summary>
     internal async Task<PushedBranch> CommitAndPushBranchAsync(
         Guid runId,
+        string? owner,
+        string? repo,
         string baseSha,
         string branchName,
         string commitMessage,
@@ -227,7 +264,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         var defaultBranch = await DetectDefaultBranchAsync(path, cancellationToken).ConfigureAwait(false);
         _safetyGuard.EnsurePushAllowed(branchName, defaultBranch);
 
-        var token = options.Value.Token?.Trim();
+        var token = await TokenForAsync(owner, repo, reason => new PullRequestPublishException(reason), cancellationToken).ConfigureAwait(false);
         var normalizedBranch = branchName.Trim();
         if (normalizedBranch.StartsWith("refs/heads/", StringComparison.Ordinal))
         {
@@ -695,7 +732,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
 
     private async Task<PreparedRepository> CloneAndReadAsync(string path, string cloneUrl, string owner, string repo, CancellationToken cancellationToken)
     {
-        var token = options.Value.Token?.Trim();
+        var token = await TokenForAsync(owner, repo, reason => new RepositoryPreparationException(reason), cancellationToken).ConfigureAwait(false);
 
         // 1) Clon superficial de la rama por defecto, con la credencial solo en el entorno del proceso.
         var clone = await RunGitAsync(

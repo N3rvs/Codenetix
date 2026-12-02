@@ -13,6 +13,7 @@ import type {
   SecretsSettingsResponse,
   UpdateSecretsRequest,
 } from '../api/generated'
+import { GitHubConnection } from './GitHubConnection'
 
 /** Enlaces de ayuda (se abren en otra pestaña, sin `opener`). */
 export const SECRET_HELP_LINKS = {
@@ -72,6 +73,10 @@ export const SECRET_COPY: Record<PanelSecretId, SecretCopy> = {
   },
 }
 
+/** Aviso del token personal: con la app conectada no se usa (historia 9.1). */
+export const TOKEN_IGNORED_NOTICE =
+  'Alternativa avanzada a «Conectar con GitHub». Mientras haya una app de GitHub conectada, este token se ignora.'
+
 /** Las claves se aplican al momento en todo el proceso (el Egress Gateway las lee en cada petición). */
 export const ROTATION_NOTICE =
   'Las claves nuevas se aplican al momento, también a las Ejecuciones que ya estén en marcha: si puedes, cámbialas cuando no haya ninguna en curso.'
@@ -93,6 +98,8 @@ export function describeSecretStatus(secret: SecretSettingResponse): string {
       return 'Configurada en el archivo de instancia (codenetix.instance.yml). Solo se puede cambiar allí.'
     case 'Panel':
       return `Guardada desde el Panel${secret.hint ? ` (termina en ${secret.hint})` : ''}. Pega otra para cambiarla.`
+    case 'StandardVariable':
+      return `Detectada en tu equipo (${secret.detectedVariable ?? 'variable estándar'})${secret.hint ? `, termina en ${secret.hint}` : ''}. Si pegas otra aquí, se usará la del Panel.`
     default:
       return 'Sin configurar.'
   }
@@ -209,6 +216,7 @@ export function SecretsSettings({
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<PanelSecretId, string>>>({})
   const [success, setSuccess] = useState<SecretsSettingsResponse | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
 
   const visible = mode === 'setup' || open
@@ -241,7 +249,9 @@ export function SecretsSettings({
       })
 
     return () => controller.abort()
-  }, [visible, token, onLogout])
+  }, [visible, token, onLogout, reloadKey])
+
+  const handleGitHubChanged = useCallback(() => setReloadKey((k) => k + 1), [])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -331,7 +341,7 @@ export function SecretsSettings({
         const inputId = `secret-${secret.id}`
         const statusId = `${inputId}-status`
         const fieldError = fieldErrors[secret.id]
-        return (
+        const field = (
           <fieldset key={secret.id} className="secret-field" disabled={saving}>
             <div className="secret-field-head">
               <label htmlFor={inputId}>{copy.label}</label>
@@ -364,6 +374,21 @@ export function SecretsSettings({
               </div>
             ) : null}
           </fieldset>
+        )
+        if (secret.id !== 'GitHubToken') {
+          return field
+        }
+        // El token personal pasa a ser la alternativa avanzada a «Conectar con GitHub» (historia 9.1).
+        return (
+          <details
+            key={secret.id}
+            className="secret-advanced"
+            open={Boolean(fieldError) || secret.source === 'Environment' || secret.source === 'ConfigFile' ? true : undefined}
+          >
+            <summary>Usar un token en su lugar (avanzado)</summary>
+            <p className="secret-help">{TOKEN_IGNORED_NOTICE}</p>
+            {field}
+          </details>
         )
       })}
 
@@ -443,8 +468,8 @@ export function SecretsSettings({
             </span>
           </div>
           <p>
-            CodeNetix está en marcha, pero necesita tus claves para trabajar. Pégalas aquí: se comprueban al momento y
-            no hace falta reiniciar nada.
+            CodeNetix está en marcha, pero necesita acceso a GitHub y una key de IA para trabajar. Conecta GitHub con un
+            clic y pega tu key: todo se comprueba al momento y no hace falta reiniciar nada.
           </p>
           {reasons.length > 0 ? (
             <ul>
@@ -453,6 +478,7 @@ export function SecretsSettings({
               ))}
             </ul>
           ) : null}
+          <GitHubConnection token={token} onLogout={onLogout} onChanged={handleGitHubChanged} />
           {form}
         </section>
       </main>
@@ -476,8 +502,9 @@ export function SecretsSettings({
           </button>
         </div>
         <p className="modal-description">
-          Cambia o renueva el token de GitHub y las keys de los Proveedores. {ROTATION_NOTICE}
+          Conecta GitHub y cambia o renueva las keys de los Proveedores. {ROTATION_NOTICE}
         </p>
+        <GitHubConnection token={token} onLogout={onLogout} onChanged={handleGitHubChanged} />
         {form}
       </div>
     </div>

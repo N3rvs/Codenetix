@@ -32,4 +32,26 @@ public sealed class GitHubOptions
     /// <c>CODENETIX__Persistence__DataDirectory</c>.
     /// </summary>
     public string? WorkspacesDirectory { get; set; }
+
+    /// <summary>
+    /// GitHub App conectada desde el Panel (historia 9.1). Con valor, el módulo trabaja en modo <c>App</c> con tokens de
+    /// instalación en lugar de <see cref="Token"/>. Solo la fija Host (<see cref="UseApp"/>), que decide la precedencia:
+    /// nunca se enlaza desde la configuración (el setter no es público).
+    /// </summary>
+    public GitHubAppCredentials? App { get; private set; }
+
+    /// <summary>Activa el modo <c>App</c> con <paramref name="app"/> (o lo desactiva con <c>null</c>).</summary>
+    public void UseApp(GitHubAppCredentials? app) => App = app;
+}
+
+/// <summary>
+/// Credenciales de la GitHub App de la instancia necesarias para trabajar: id, <c>slug</c> y clave privada (PEM). El
+/// <c>ToString</c> nunca imprime la clave.
+/// </summary>
+public sealed record GitHubAppCredentials(long AppId, string Slug, string PrivateKeyPem)
+{
+    /// <summary>Login con el que GitHub firma lo que hace la app: <c>&lt;slug&gt;[bot]</c>.</summary>
+    public string BotLogin => Slug + "[bot]";
+
+    public override string ToString() => $"GitHubApp({AppId}, {Slug})";
 }

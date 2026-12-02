@@ -11,6 +11,8 @@ namespace CodeNetix.GitHub;
 /// preguntar. Las llamadas concurrentes comparten una única consulta en curso (acotada por el timeout del
 /// cliente); si falla, todas reciben el mismo error y la siguiente llamada vuelve a preguntar.
 /// Con <see cref="GitHubOptions.Login"/> no se llama a GitHub: un <c>GITHUB_TOKEN</c> de Actions no puede leer <c>/user</c>.
+/// En modo <c>App</c> (historia 9.1) la identidad es <c>&lt;slug&gt;[bot]</c> y tampoco se llama a <c>GET /user</c> (un token
+/// de instalación no puede).
 /// </summary>
 internal sealed class GitHubIdentity : IGitHubIdentity
 {
@@ -37,6 +39,11 @@ internal sealed class GitHubIdentity : IGitHubIdentity
 
     public Task<string> GetLoginAsync(CancellationToken cancellationToken)
     {
+        if (_options?.Value.App is { } app)
+        {
+            return Task.FromResult(app.BotLogin);
+        }
+
         if (_configuredLogin is { } configured)
         {
             return Task.FromResult(configured);
