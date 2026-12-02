@@ -58,8 +58,22 @@ public sealed class SandboxOptions
     /// <summary><c>CODENETIX__Sandbox__ConnectProxyPort</c>: puerto del proxy <c>CONNECT</c> de NuGet (por defecto 8081; 0 para puerto efímero en pruebas).</summary>
     public int ConnectProxyPort { get; set; } = DefaultConnectProxyPort;
 
-    /// <summary><c>CODENETIX__Sandbox__AllowedNuGetHosts</c>: destinos <c>&lt;host&gt;:&lt;port&gt;</c> permitidos en el proxy <c>CONNECT</c> (por defecto <c>api.nuget.org:443</c>).</summary>
+    /// <summary>
+    /// <c>CODENETIX__Sandbox__AllowedNuGetHosts</c>: destinos <c>&lt;host&gt;:&lt;port&gt;</c> permitidos en el proxy
+    /// <c>CONNECT</c> para el perfil <c>dotnet</c> (y mientras el perfil aún no se ha resuelto). Por defecto
+    /// <c>api.nuget.org:443</c>. El nombre se mantiene por compatibilidad.
+    /// </summary>
     public IList<string> AllowedNuGetHosts { get; set; } = [DefaultNuGetHost];
+
+    /// <summary>
+    /// <c>CODENETIX__Sandbox__ExtraAllowedHosts</c> (historia 9.2): destinos extra permitidos con cualquier perfil (p. ej.
+    /// un registro privado). Lo configura el operador de la instancia; <c>codenetix.yml</c> nunca puede ampliarlo.
+    /// </summary>
+    public IList<string> ExtraAllowedHosts { get; set; } = [];
+
+    /// <summary>Registros públicos de npm y yarn: destinos del perfil <c>node</c>.</summary>
+    public static readonly IReadOnlyList<string> NodeRegistryHosts =
+        ["registry.npmjs.org:443", "registry.yarnpkg.com:443", "repo.yarnpkg.com:443"];
 
     /// <summary><c>CODENETIX__Sandbox__Cpus</c>: CPUs del contenedor (por defecto 2).</summary>
     public double Cpus { get; set; } = DefaultCpus;

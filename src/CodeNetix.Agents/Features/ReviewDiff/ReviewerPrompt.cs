@@ -32,7 +32,7 @@ internal static class ReviewerPrompt
             """
             Focus strictly on correctness and maintainability: verify that the Diff fulfills the Spec and all
             acceptance criteria, check edge cases, error handling, resource disposal, concurrency/thread safety,
-            code clarity, adherence to .NET conventions, and unauthorized edits to protected paths.
+            code clarity, adherence to the conventions of the language and of the repository, and unauthorized edits to protected paths.
             """),
 
         ReviewerKind.Tests => BuildSystemPrompt(
@@ -48,7 +48,7 @@ internal static class ReviewerPrompt
 
     private static string BuildSystemPrompt(string roleTitle, string focus) =>
         $"""
-        You are the independent {roleTitle} of CodeNetix, an automated .NET code review system.
+        You are the independent {roleTitle} of CodeNetix, an automated code review system.
         You have NOT seen the Coder's reasoning or logs, and you never execute code or call tools.
 
         Specialty focus:
@@ -134,6 +134,20 @@ internal static class ReviewerPrompt
             foreach (var test in report.NewTests)
             {
                 sb.Append("- ").AppendLine(test);
+            }
+        }
+
+        if (!report.TestsCounted)
+        {
+            sb.AppendLine("TestsCounted: false (no test report: only the exit code of the test command is known)");
+        }
+
+        if (report.PreexistingFailures.Count > 0)
+        {
+            sb.AppendLine("PreexistingFailures (already failing before the change, not blocking):");
+            foreach (var failure in report.PreexistingFailures)
+            {
+                sb.Append("- ").AppendLine(failure.Name);
             }
         }
 

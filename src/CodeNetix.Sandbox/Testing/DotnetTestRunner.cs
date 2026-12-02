@@ -22,6 +22,9 @@ internal sealed class DotnetTestRunner : ITestRunner
 
     internal const int MaxBuildOutputChars = 8192;
 
+    /// <summary>Motivo registrado cuando el proyecto no compila antes del cambio (no hay línea base).</summary>
+    internal const string BaselineBuildFailedReason = "el proyecto no compila antes del cambio";
+
     public async Task<TestBaseline> CaptureBaselineAsync(ISandboxSession session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -29,14 +32,14 @@ internal sealed class DotnetTestRunner : ITestRunner
         var buildResult = await RunBuildAsync(session, cancellationToken).ConfigureAwait(false);
         if (buildResult.ExitCode != 0)
         {
-            return TestBaseline.Empty;
+            return TestBaseline.Empty with { UnavailableReason = BaselineBuildFailedReason };
         }
 
         var trxDir = $"/tmp/codenetix-trx-{Guid.NewGuid():N}";
         try
         {
             var testResult = await RunDotnetTestAsync(session, trxDir, cancellationToken).ConfigureAwait(false);
-            _ = testResult; // Incluso si algún test base fallaba, registramos sus nombres como preexistentes.
+            _ = testResult; // Incluso si algún test base fallaba, lo registramos con su resultado (fallo previo).
 
             var parsedFiles = await ReadAndParseAllTrxAsync(session, trxDir, cancellationToken).ConfigureAwait(false);
             if (parsedFiles.Count == 0)
@@ -114,25 +117,11 @@ internal sealed class DotnetTestRunner : ITestRunner
             var merged = TrxParser.Merge(parsedFiles);
             var report = TrxParser.ToReport(merged, baseline, stopwatch.Elapsed);
 
-            // Si dotnet test terminó con error (p. ej. crash del testhost) pero el TRX parcial no registró fallos,
-            // añadimos un fallo sintético para no aprobar jamás un run roto.
-            if (testResult.ExitCode != 0 && report.FailedTests == 0)
-            {
-                var combined = CombineOutput(testResult.StdOut, testResult.StdErr);
-                var message = string.IsNullOrWhiteSpace(combined)
-                    ? $"dotnet test terminó con código {testResult.ExitCode}"
-                    : combined;
-                var failedCases = report.FailedTestCases.Append(new TestCaseResult("dotnet test", "Failed", message)).ToArray();
-                return report with
-                {
-                    TotalTests = report.TotalTests + 1,
-                    FailedTests = 1,
-                    FailedTestCases = failedCases,
-                    BuildOutput = string.IsNullOrWhiteSpace(combined) ? report.BuildOutput : combined,
-                };
-            }
-
-            return report;
+            // Si dotnet test terminó con error (p. ej. crash del testhost) pero el TRX parcial no registró fallos (ni
+            // previos, que también hacen salir con error), añadimos un fallo sintético para no aprobar jamás un run roto.
+            return testResult.ExitCode != 0
+                ? TestOutcomes.WithCrashFailure(report, testResult.ExitCode, "dotnet test", CombineOutput(testResult.StdOut, testResult.StdErr))
+                : report;
         }
         finally
         {
@@ -178,7 +167,7 @@ internal sealed class DotnetTestRunner : ITestRunner
         return result;
     }
 
-    private static async Task<List<TrxParser.ParsedTrx>> ReadAndParseAllTrxAsync(ISandboxSession session, string trxDir, CancellationToken cancellationToken)
+    private static async Task<List<ParsedTestRun>> ReadAndParseAllTrxAsync(ISandboxSession session, string trxDir, CancellationToken cancellationToken)
     {
         var findCommand = new SandboxCommand("find", [trxDir, "-name", "*.trx", "-type", "f"])
         {
@@ -202,7 +191,7 @@ internal sealed class DotnetTestRunner : ITestRunner
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToArray();
 
-        var parsed = new List<TrxParser.ParsedTrx>(paths.Length);
+        var parsed = new List<ParsedTestRun>(paths.Length);
         foreach (var trxPath in paths)
         {
             var catCommand = new SandboxCommand("cat", [trxPath])

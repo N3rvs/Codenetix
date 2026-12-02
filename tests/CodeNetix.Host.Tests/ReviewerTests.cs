@@ -456,7 +456,17 @@ public sealed class ReviewerTests : IDisposable
         await using var engine = await FakeDockerEngine.StartAsync();
         await using var expectedTar = new MemoryStream();
         await WriteTarAsync(expectedTar, [("workspace/hello.txt", "world")], Ct);
-        engine.GetArchiveBytes = expectedTar.ToArray();
+
+        // Historia 9.2: el tar se genera en /tmp dentro del Sandbox y Docker lo devuelve envuelto en otro tar.
+        await using var wrapped = new MemoryStream();
+        await using (var writer = new System.Formats.Tar.TarWriter(wrapped, System.Formats.Tar.TarEntryFormat.Pax, leaveOpen: true))
+        {
+            await writer.WriteEntryAsync(
+                new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, "codenetix-export.tar") { DataStream = new MemoryStream(expectedTar.ToArray()) },
+                Ct);
+        }
+
+        engine.GetArchiveBytes = wrapped.ToArray();
 
         using var docker = new DockerClient(DockerEndpoint.Parse(engine.Endpoint));
         await using var session = new SandboxSession(
@@ -472,11 +482,11 @@ public sealed class ReviewerTests : IDisposable
         await using var exported = new MemoryStream();
         await session.ExportWorkspaceAsync(exported, Ct);
 
-        Assert.Equal(engine.GetArchiveBytes, exported.ToArray());
+        Assert.Equal(expectedTar.ToArray(), exported.ToArray());
         Assert.Contains(engine.Requests, r =>
             r.Method == "GET"
             && r.Route == $"/containers/{FakeDockerEngine.ContainerId}/archive"
-            && r.Query.Contains("path=%2Fworkspace", StringComparison.OrdinalIgnoreCase));
+            && r.Query.Contains("path=%2Fworkspace%2F.codenetix-export-", StringComparison.OrdinalIgnoreCase));
     }
 
     // --- 7. Consulta por API antes de la revisión devuelve lista vacía de verdicts ---

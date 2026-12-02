@@ -120,13 +120,48 @@ internal sealed partial class SandboxSession : ISandboxSession
             throw new SandboxUnavailableException("el Sandbox está detenido");
         }
 
+        // Historia 9.2: el tar se genera dentro del Sandbox sin node_modules ni .git (el volumen en bruto puede tener
+        // cientos de miles de archivos de dependencias) y se trae desenvolviendo la capa de tar que añade Docker. Se
+        // escribe en el volumen de /workspace (excluido de sí mismo) porque la API de archivos de Docker no lee el tmpfs
+        // de /tmp; se borra al terminar.
+        var exportName = $".codenetix-export-{Guid.NewGuid():N}.tar";
+        var exportPath = $"{SandboxManager.WorkspacePath}/{exportName}";
         try
         {
-            await _docker.GetArchiveAsync(ContainerId, SandboxManager.WorkspacePath, destination, ExportTimeout, cancellationToken).ConfigureAwait(false);
+            var pack = await ExecAsync(
+                new SandboxCommand("sh", [
+                    "-c",
+                    "tar -C / --exclude=" + WorkspaceManifest.ExcludedDirectory + " --exclude=.git --exclude=\"$2\" --warning=no-file-changed -cf \"$1\" workspace",
+                    "sh",
+                    exportPath,
+                    exportName,
+                ])
+                {
+                    WorkingDirectory = "/",
+                    Timeout = ExportTimeout,
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            // GNU tar sale con 1 si algún archivo cambió mientras se leía: el tar sigue siendo válido.
+            if (pack.TimedOut || pack.ExitCode is not (0 or 1))
+            {
+                var detail = pack.TimedOut ? "timeout" : $"código {pack.ExitCode.ToString(CultureInfo.InvariantCulture)}: {pack.StdErr.Trim()}";
+                throw new SandboxUnavailableException($"no se ha podido empaquetar /workspace ({detail})");
+            }
+
+            var outerPath = Path.Combine(Path.GetTempPath(), $"codenetix-export-{Guid.NewGuid():N}.tar");
+            await using var outer = new FileStream(outerPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+            await _docker.GetArchiveAsync(ContainerId, exportPath, outer, ExportTimeout, cancellationToken).ConfigureAwait(false);
+            outer.Position = 0;
+            await UnwrapSingleFileAsync(outer, destination, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new SandboxUnavailableException($"el tar exportado de /workspace no es válido: {ex.Message}", ex);
         }
         catch (Exception ex) when (ex is DockerApiException or HttpRequestException or IOException or TimeoutException)
         {
@@ -137,6 +172,41 @@ internal sealed partial class SandboxSession : ISandboxSession
 
             throw new SandboxUnavailableException($"Docker ha fallado al exportar /workspace: {ex.Message}", ex);
         }
+        finally
+        {
+            try
+            {
+                await ExecAsync(new SandboxCommand("rm", ["-f", exportPath]) { Timeout = TimeSpan.FromSeconds(30) }, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SandboxUnavailableException or OperationCanceledException)
+            {
+                // Limpieza de mejor esfuerzo.
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>GET /containers/{id}/archive</c> de un archivo devuelve un tar que lo contiene: copia a
+    /// <paramref name="destination"/> el contenido de ese único archivo (el tar de <c>/workspace</c>).
+    /// </summary>
+    internal static async Task UnwrapSingleFileAsync(Stream outer, Stream destination, CancellationToken cancellationToken)
+    {
+        await using var reader = new System.Formats.Tar.TarReader(outer, leaveOpen: true);
+        System.Formats.Tar.TarEntry? entry;
+        while ((entry = await reader.GetNextEntryAsync(copyData: false, cancellationToken).ConfigureAwait(false)) is not null)
+        {
+            if (entry.EntryType is System.Formats.Tar.TarEntryType.RegularFile or System.Formats.Tar.TarEntryType.V7RegularFile)
+            {
+                if (entry.DataStream is { } data)
+                {
+                    await data.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
+                }
+
+                return;
+            }
+        }
+
+        throw new InvalidDataException("Docker no devolvió el archivo exportado");
     }
 
     /// <summary>Se ha pedido la parada (por cancelación, vida máxima, <see cref="StopAsync"/> o liberación).</summary>

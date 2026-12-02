@@ -234,6 +234,15 @@ internal sealed partial class SandboxManager(
                 $"https_proxy={proxyUrl}",
                 $"NO_PROXY={noProxy}",
                 $"no_proxy={noProxy}",
+
+                // Historia 9.2 (perfil node): npm ya lee HTTPS_PROXY, pero corepack (que descarga pnpm y yarn) usa el
+                // fetch de Node, que solo respeta el proxy con NODE_USE_ENV_PROXY=1; yarn 2+ solo lee YARN_HTTP(S)_PROXY.
+                "NODE_USE_ENV_PROXY=1",
+                $"NPM_CONFIG_PROXY={proxyUrl}",
+                $"NPM_CONFIG_HTTPS_PROXY={proxyUrl}",
+                $"YARN_HTTP_PROXY={proxyUrl}",
+                $"YARN_HTTPS_PROXY={proxyUrl}",
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
                 "DISABLE_TELEMETRY=1",
                 "DISABLE_ERROR_REPORTING=1",

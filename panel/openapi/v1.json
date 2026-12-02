@@ -1192,6 +1192,21 @@
           }
         }
       },
+      "ProjectProfileKind": {
+        "enum": [
+          "dotnet",
+          "node",
+          "python",
+          "java",
+          "custom"
+        ]
+      },
+      "ProjectProfileOrigin": {
+        "enum": [
+          "config",
+          "detected"
+        ]
+      },
       "PullRequestInfo": {
         "required": [
           "number",
@@ -1395,6 +1410,9 @@
           },
           {
             "$ref": "#/components/schemas/RunEventSentryContextUnavailable"
+          },
+          {
+            "$ref": "#/components/schemas/RunEventProjectProfileResolved"
           }
         ],
         "discriminator": {
@@ -1421,7 +1439,8 @@
             "RiskClassified": "#/components/schemas/RunEventRiskClassified",
             "PullRequestOpened": "#/components/schemas/RunEventPullRequestOpened",
             "SentryContextAttached": "#/components/schemas/RunEventSentryContextAttached",
-            "SentryContextUnavailable": "#/components/schemas/RunEventSentryContextUnavailable"
+            "SentryContextUnavailable": "#/components/schemas/RunEventSentryContextUnavailable",
+            "ProjectProfileResolved": "#/components/schemas/RunEventProjectProfileResolved"
           }
         }
       },
@@ -1761,6 +1780,93 @@
             ],
             "format": "int32",
             "default": 5242880
+          },
+          "seq": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stageId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RunEventProjectProfileResolved": {
+        "required": [
+          "profile",
+          "origin",
+          "workdir",
+          "install",
+          "build",
+          "test",
+          "testResults",
+          "testFormat",
+          "testsCounted"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "ProjectProfileResolved"
+            ],
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProjectProfileKind"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/ProjectProfileOrigin"
+          },
+          "workdir": {
+            "type": "string"
+          },
+          "install": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "build": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "test": {
+            "type": "string"
+          },
+          "testResults": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "testFormat": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TestResultFormat"
+              }
+            ]
+          },
+          "testsCounted": {
+            "type": "boolean"
           },
           "seq": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -3061,10 +3167,33 @@
               "string"
             ]
           },
+          "preexistingFailures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TestCaseResult"
+            }
+          },
+          "fixedTests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "testsCounted": {
+            "type": "boolean"
+          },
           "passed": {
             "type": "boolean"
           }
         }
+      },
+      "TestResultFormat": {
+        "enum": [
+          "junit",
+          "trx",
+          "jest-json",
+          null
+        ]
       },
       "UpdateSecretsRequest": {
         "required": [

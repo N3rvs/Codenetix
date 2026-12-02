@@ -383,6 +383,9 @@ internal static class FixMode
             case "SentryContextAttached":
                 return $"[{seq}] SentryContextAttached incidencia {GetString(item, "sentryIssueId")}: {GetNumber(item, "frames")} marco(s), {GetNumber(item, "breadcrumbs")} miga(s)";
 
+            case "ProjectProfileResolved":
+                return $"[{seq}] ProjectProfileResolved {GetString(item, "profile")} ({GetString(item, "origin")}): {GetString(item, "test")}";
+
             case "SentryContextUnavailable":
                 return $"[{seq}] SentryContextUnavailable {GetString(item, "reason")}";
 

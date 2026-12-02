@@ -92,6 +92,13 @@ internal static class CodeNetixComposition
                 {
                     sandbox.AllowedNuGetHosts = ReadConfiguredHosts(allowedHostsSection);
                 }
+
+                // Historia 9.2: destinos extra (registros privados) para cualquier perfil; solo el operador los configura.
+                var extraHostsSection = configuration.GetSection(SandboxSectionName + ":ExtraAllowedHosts");
+                if (extraHostsSection.Exists())
+                {
+                    sandbox.ExtraAllowedHosts = ReadConfiguredHosts(extraHostsSection);
+                }
             });
         builder.Services.Configure<InstanceLimits>(builder.Configuration.GetSection(LimitsInstanceOptions.SectionName));
         builder.Services.Configure<InstanceOptions>(builder.Configuration.GetSection(InstanceOptions.SectionName));

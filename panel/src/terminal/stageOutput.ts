@@ -139,6 +139,7 @@ export function buildStageIdToNodeMap(events: readonly RunEvent[]): Map<string, 
         break
       case 'SandboxCreated':
       case 'SandboxReleased':
+      case 'ProjectProfileResolved':
       case 'CodingAttemptFailed':
         map.set(stageId, 'coding')
         break

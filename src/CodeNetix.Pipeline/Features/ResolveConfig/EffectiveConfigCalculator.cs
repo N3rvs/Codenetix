@@ -37,8 +37,61 @@ internal static class EffectiveConfigCalculator
             Min(instance.MaxCodingAttempts, repo?.MaxCodingAttempts),
             MinBudget(instance.BudgetUsd, repo?.BudgetUsd),
             models,
-            repo is null ? ConfigSource.Defaults : ConfigSource.File);
+            repo is null ? ConfigSource.Defaults : ConfigSource.File,
+            ToProjectSettings(repo?.Project));
     }
+
+    /// <summary>Sección <c>project</c> (historia 9.2) tal cual: el repositorio describe cómo probarse, no amplía límites.</summary>
+    internal static ProjectSettings? ToProjectSettings(RepoConfigProject? project)
+    {
+        if (project is null)
+        {
+            return null;
+        }
+
+        return new ProjectSettings(
+            project.Profile switch
+            {
+                null => null,
+                "dotnet" => ProjectProfileKind.Dotnet,
+                "node" => ProjectProfileKind.Node,
+                "python" => ProjectProfileKind.Python,
+                "java" => ProjectProfileKind.Java,
+                "custom" => ProjectProfileKind.Custom,
+                _ => throw new ArgumentOutOfRangeException(nameof(project), project.Profile, "Perfil no admitido (el esquema debería haberlo rechazado)."),
+            },
+            NormalizeWorkdir(project.Workdir),
+            Blank(project.Install),
+            Blank(project.Build),
+            Blank(project.Test),
+            Blank(project.TestResults),
+            project.TestFormat switch
+            {
+                null => null,
+                "junit" => TestResultFormat.Junit,
+                "trx" => TestResultFormat.Trx,
+                "jest-json" => TestResultFormat.JestJson,
+                _ => throw new ArgumentOutOfRangeException(nameof(project), project.TestFormat, "Formato no admitido (el esquema debería haberlo rechazado)."),
+            },
+            project.TimeoutMinutes);
+    }
+
+    /// <summary><c>./apps/web/</c> → <c>apps/web</c>; <c>.</c> o vacío → <c>null</c> (la raíz).</summary>
+    private static string? NormalizeWorkdir(string? workdir)
+    {
+        if (string.IsNullOrWhiteSpace(workdir))
+        {
+            return null;
+        }
+
+        var segments = workdir.Trim()
+            .Split('/', '\\')
+            .Where(s => s.Length > 0 && s != ".")
+            .ToArray();
+        return segments.Length == 0 ? null : string.Join('/', segments);
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static int Min(int instance, int? repo) => repo is { } value ? Math.Min(instance, value) : instance;
 

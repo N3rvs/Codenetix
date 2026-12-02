@@ -77,7 +77,7 @@ public enum NotAutomatableCategory
     [JsonStringEnumMemberName("too_large")]
     TooLarge,
 
-    /// <summary>No es un cambio de código .NET de este repositorio.</summary>
+    /// <summary>No es un cambio de código de este repositorio.</summary>
     [JsonStringEnumMemberName("out_of_scope")]
     OutOfScope,
 }

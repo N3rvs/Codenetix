@@ -99,6 +99,11 @@ internal sealed class WorkspaceArchiveContent : HttpContent
     private static async Task RecordAsync(WorkspaceManifest manifest, string[] segments, TarEntry entry, PaxTarEntry copy, CancellationToken cancellationToken)
     {
         var path = string.Join('/', segments);
+        if (WorkspaceManifest.IsExcluded(path))
+        {
+            return;
+        }
+
         switch (entry.EntryType)
         {
             case TarEntryType.SymbolicLink:

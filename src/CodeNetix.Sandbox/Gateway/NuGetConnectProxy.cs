@@ -13,7 +13,9 @@ namespace CodeNetix.Sandbox.Gateway;
 /// <summary>
 /// Proxy HTTP <c>CONNECT</c> en <c>:8081</c> (AD-7, FR-27):
 /// <list type="bullet">
-/// <item>solo permite túneles <c>CONNECT &lt;host&gt;:&lt;port&gt;</c> a los destinos en <see cref="SandboxOptions.AllowedNuGetHosts"/>;</item>
+/// <item>solo permite túneles <c>CONNECT &lt;host&gt;:&lt;port&gt;</c> a los destinos del perfil de proyecto de la Ejecución
+/// (historia 9.2): <see cref="SandboxOptions.AllowedNuGetHosts"/> para <c>dotnet</c>, <c>custom</c> o perfil aún sin resolver,
+/// <see cref="SandboxOptions.NodeRegistryHosts"/> para <c>node</c>, más <see cref="SandboxOptions.ExtraAllowedHosts"/> siempre;</item>
 /// <item>copia ambos sentidos en crudo sin inspeccionar TLS (<c>200 Connection Established</c>, o <c>502 Bad Gateway</c> si el destino no conecta);</item>
 /// <item>rechaza cualquier otro destino o método con <c>403 Forbidden</c>, identifica el <c>runId</c> y emite <see cref="EgressBlocked"/>.</item>
 /// </list>
@@ -195,6 +197,30 @@ public sealed partial class NuGetConnectProxy(
         }
     }
 
+    /// <summary>Perfil de proyecto de la Ejecución que abre el túnel, o <c>null</c> si no se conoce (se aplica NuGet).</summary>
+    private ProjectProfileKind? ResolveProfile(string? proxyAuthorization, string? remoteIp) =>
+        gateway is SandboxGatewayRegistry registry && gateway.ResolveRunId(proxyAuthorization, remoteIp) is { } runId
+            ? registry.GetProjectProfile(runId)
+            : null;
+
+    /// <summary>
+    /// Destinos por perfil (historia 9.2): <c>node</c> → registros de npm y yarn; <c>python</c> y <c>java</c> → ninguno aún
+    /// (historia 9.3); <c>dotnet</c>, <c>custom</c> o sin perfil → <see cref="SandboxOptions.AllowedNuGetHosts"/>. Más
+    /// <see cref="SandboxOptions.ExtraAllowedHosts"/> en todos los casos.
+    /// </summary>
+    internal static bool IsAllowedForProfile(string normalizedTarget, ProjectProfileKind? profile, SandboxOptions settings)
+    {
+        IList<string>? profileHosts = profile switch
+        {
+            ProjectProfileKind.Node => [.. SandboxOptions.NodeRegistryHosts],
+            ProjectProfileKind.Python or ProjectProfileKind.Java => [],
+            _ => settings.AllowedNuGetHosts,
+        };
+
+        return IsAllowedHost(normalizedTarget, profileHosts)
+            || (settings.ExtraAllowedHosts is { Count: > 0 } extra && IsAllowedHost(normalizedTarget, extra));
+    }
+
     internal static bool IsAllowedHost(string normalizedTarget, IList<string>? allowedHosts)
     {
         if (allowedHosts is null)
@@ -339,12 +365,16 @@ public sealed partial class NuGetConnectProxy(
                 return;
             }
 
+            var profile = ResolveProfile(proxyAuthorization, remoteIp);
             if (!TryParseHostPort(rawTarget, out var targetHost, out var targetPort, out var normalizedTarget)
-                || !(IsAllowedHost(normalizedTarget, options.CurrentValue.AllowedNuGetHosts) || IsTemporarilyAllowed(normalizedTarget)))
+                || !(IsAllowedForProfile(normalizedTarget, profile, options.CurrentValue) || IsTemporarilyAllowed(normalizedTarget)))
             {
                 await clientStream.WriteAsync(ForbiddenResponse, stoppingToken).ConfigureAwait(false);
                 await clientStream.FlushAsync(stoppingToken).ConfigureAwait(false);
-                await RecordBlockedAsync(proxyAuthorization, remoteIp, rawTarget, $"destino '{rawTarget}' no está en la lista permitida de NuGet").ConfigureAwait(false);
+                var list = profile is null or ProjectProfileKind.Dotnet or ProjectProfileKind.Custom
+                    ? "la lista permitida de NuGet"
+                    : $"la lista permitida del perfil {profile.Value.ToString().ToLowerInvariant()}";
+                await RecordBlockedAsync(proxyAuthorization, remoteIp, rawTarget, $"destino '{rawTarget}' no está en {list}").ConfigureAwait(false);
                 return;
             }
 

@@ -404,6 +404,13 @@ export function RunHistoryDetail({
               </span>
             </div>
 
+            {detail.testReport.testsCounted === false ? (
+              <p className="history-empty-note">
+                No se pudieron contar las pruebas: el perfil del proyecto no produce informe de
+                resultados y se ha decidido por el código de salida.
+              </p>
+            ) : null}
+
             {detail.testReport.newTests.length > 0 ? (
               <div className="history-tests-subblock">
                 <h3>Nuevos tests ({detail.testReport.newTests.length})</h3>
@@ -430,6 +437,21 @@ export function RunHistoryDetail({
                       {tc.errorMessage ? (
                         <pre className="history-failed-test-error">{tc.errorMessage}</pre>
                       ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {detail.testReport.preexistingFailures && detail.testReport.preexistingFailures.length > 0 ? (
+              <div className="history-tests-subblock">
+                <h3>
+                  Fallos previos que no bloquean ({detail.testReport.preexistingFailures.length})
+                </h3>
+                <ul className="history-code-list">
+                  {detail.testReport.preexistingFailures.map((tc, idx) => (
+                    <li key={`${tc.name}-${idx}`}>
+                      <code>{tc.name}</code>
                     </li>
                   ))}
                 </ul>

@@ -86,6 +86,8 @@ internal sealed partial class RunOrchestrator(
 
     public const string PullRequestFailedPrefix = "no se pudo publicar el PR: ";
 
+    public const string ProjectProfileUnresolved = "no se pudo resolver el perfil del proyecto";
+
     /// <summary>Longitud máxima del detalle de un fallo.</summary>
     public const int MaxDetailLength = 1000;
 
@@ -116,6 +118,7 @@ internal sealed partial class RunOrchestrator(
         }
 
         ISandboxSession? sandbox = null;
+        ProjectProfile? profile = null;
         PipelineRun? cancelledRun = null;
         PipelineRun? failedBudgetRun = null;
         var userCancelled = false;
@@ -143,6 +146,16 @@ internal sealed partial class RunOrchestrator(
                 }
             }
 
+            if (run.State == RunState.Analyzing && sandbox is not null)
+            {
+                // Historia 9.2: el perfil de proyecto se resuelve antes de llamar a ningún agente.
+                profile = await ResolveProjectProfileAsync(context, run, sandbox, runToken).ConfigureAwait(false);
+                if (!run.State.IsTerminal())
+                {
+                    ThrowIfCancelledOrBudgetExhausted(cancelHandle, runToken);
+                }
+            }
+
             if (run.State == RunState.Analyzing)
             {
                 await AnalyzeAsync(context, run, runToken).ConfigureAwait(false);
@@ -161,7 +174,7 @@ internal sealed partial class RunOrchestrator(
 
             if (run.State == RunState.Coding)
             {
-                await CodeAsync(context, run, sandbox, runToken, stoppingToken).ConfigureAwait(false);
+                await CodeAsync(context, run, sandbox, profile, runToken, stoppingToken).ConfigureAwait(false);
             }
 
             completed = true;
@@ -373,6 +386,58 @@ internal sealed partial class RunOrchestrator(
             LogSandboxReleasedNotRecorded(RunShortId.Of(runId), ex.Message);
         }
     }
+
+    /// <summary>
+    /// Historia 9.2: resuelve el perfil de proyecto (configurado o detectado) dentro del Sandbox y registra
+    /// <see cref="ProjectProfileResolved"/>. Si no se puede probar el proyecto, la Ejecución falla antes de programar
+    /// (<c>InvalidRepoConfig</c> si se arregla en <c>codenetix.yml</c>; <c>StageError</c> si la imagen no lo soporta).
+    /// Devuelve <c>null</c> si el ejecutor de tests no distingue perfiles (comportamiento .NET original).
+    /// </summary>
+    private async Task<ProjectProfile?> ResolveProjectProfileAsync(PipelineDbContext context, PipelineRun run, ISandboxSession sandbox, CancellationToken cancellationToken)
+    {
+        ProjectProfileResolution? resolution;
+        try
+        {
+            resolution = await testRunner.ResolveProfileAsync(sandbox, run.GetEffectiveConfig()?.Project, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SandboxUnavailableException ex)
+        {
+            await FailAsync(context, run, FailureReason.StageError, Truncate(TestRunnerFailedPrefix + ex.Message), cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
+        if (resolution is null)
+        {
+            return null;
+        }
+
+        if (resolution.Profile is not { } profile)
+        {
+            var reason = resolution.IsConfigurationError ? FailureReason.InvalidRepoConfig : FailureReason.StageError;
+            await FailAsync(context, run, reason, Truncate(resolution.Error ?? ProjectProfileUnresolved), cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
+        await log.AddAsync(
+            context,
+            run.Id,
+            new ProjectProfileResolved(
+                profile.Kind,
+                profile.Origin,
+                profile.Workdir,
+                profile.Install,
+                profile.Build,
+                profile.Test,
+                profile.TestResults,
+                profile.TestFormat,
+                profile.TestsCounted),
+            cancellationToken).ConfigureAwait(false);
+        await log.SaveAndPublishAsync(context, cancellationToken).ConfigureAwait(false);
+        return profile;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Ejecución {ShortId}: sin línea base de tests ({Reason}); cualquier test que falle bloqueará.")]
+    private partial void LogBaselineUnavailable(string shortId, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "No se ha podido liberar el Sandbox de la Ejecución {ShortId}: {Reason}.")]
     private partial void LogSandboxDisposeFailed(string shortId, string reason);
@@ -646,6 +711,7 @@ internal sealed partial class RunOrchestrator(
         PipelineDbContext context,
         PipelineRun run,
         ISandboxSession? sandbox,
+        ProjectProfile? profile,
         CancellationToken cancellationToken,
         CancellationToken stoppingToken)
     {
@@ -699,12 +765,20 @@ internal sealed partial class RunOrchestrator(
         TestBaseline baseline;
         try
         {
-            baseline = await testRunner.CaptureBaselineAsync(sandbox, cancellationToken).ConfigureAwait(false);
+            baseline = profile is null
+                ? await testRunner.CaptureBaselineAsync(sandbox, cancellationToken).ConfigureAwait(false)
+                : await testRunner.CaptureBaselineAsync(sandbox, profile, cancellationToken).ConfigureAwait(false);
         }
         catch (SandboxUnavailableException ex)
         {
             await FailAsync(context, run, FailureReason.StageError, Truncate(TestRunnerFailedPrefix + ex.Message), cancellationToken).ConfigureAwait(false);
             return;
+        }
+
+        if (baseline.UnavailableReason is { } baselineMissing)
+        {
+            // Sin línea base (p. ej. no compila antes del cambio): se registra y el criterio sigue siendo el de siempre.
+            LogBaselineUnavailable(run.ShortId, baselineMissing);
         }
 
         string? reviewFeedback = null;
@@ -722,7 +796,7 @@ internal sealed partial class RunOrchestrator(
                 roundAttempts++;
                 var attemptNumber = run.CodingAttempts + 1;
                 var feedback = CombineFeedback(reviewFeedback, attemptFeedback);
-                var input = new CodingInput(run.Id, attemptNumber, issue.Title, issue.Body, spec, config, sandbox, feedback);
+                var input = new CodingInput(run.Id, attemptNumber, issue.Title, issue.Body, spec, config, sandbox, feedback, profile);
                 var result = await coder.RunAsync(input, cancellationToken).ConfigureAwait(false);
                 if (result is CodingResult.BudgetExhausted exhausted)
                 {
@@ -738,7 +812,9 @@ internal sealed partial class RunOrchestrator(
                         TestReport report;
                         try
                         {
-                            report = await testRunner.RunAsync(sandbox, baseline, cancellationToken).ConfigureAwait(false);
+                            report = profile is null
+                                ? await testRunner.RunAsync(sandbox, baseline, cancellationToken).ConfigureAwait(false)
+                                : await testRunner.RunAsync(sandbox, profile, baseline, cancellationToken).ConfigureAwait(false);
                         }
                         catch (SandboxUnavailableException ex)
                         {
@@ -832,7 +908,7 @@ internal sealed partial class RunOrchestrator(
             // 2. Unanimidad Approved → Deciding → clasificar riesgo (AD-9, FR-18), crear commit único, push y abrir PR (FR-17, AD-8).
             if (roundVerdicts.Count > 0 && roundVerdicts.All(v => v.Verdict.Decision == VerdictDecision.Approved))
             {
-                await PublishPullRequestAsync(context, run, owner, repo, number, spec, passedReport, config, roundDiff, roundVerdicts, round, cancellationToken, stoppingToken).ConfigureAwait(false);
+                await PublishPullRequestAsync(context, run, owner, repo, number, spec, passedReport, config, roundDiff, roundVerdicts, round, profile, cancellationToken, stoppingToken).ConfigureAwait(false);
                 return;
             }
 
@@ -1051,10 +1127,24 @@ internal sealed partial class RunOrchestrator(
                 })
                 .ToArray();
 
+        // Historia 9.2: los fallos previos también llegan a report_json, a la API y a la PR.
+        var redactedPreexisting = report.PreexistingFailures.Count == 0
+            ? report.PreexistingFailures
+            : report.PreexistingFailures
+                .Select(tc => tc with
+                {
+                    Name = redactor.Redact(tc.Name),
+                    ErrorMessage = tc.ErrorMessage is null ? null : redactor.Redact(tc.ErrorMessage),
+                    StackTrace = tc.StackTrace is null ? null : redactor.Redact(tc.StackTrace),
+                })
+                .ToArray();
+
         return report with
         {
             BuildOutput = redactedOutput,
             FailedTestCases = redactedFailures,
+            PreexistingFailures = redactedPreexisting,
+            FixedTests = report.FixedTests.Count == 0 ? report.FixedTests : [.. report.FixedTests.Select(redactor.Redact)],
         };
     }
 
@@ -1200,6 +1290,7 @@ internal sealed partial class RunOrchestrator(
         DiffResult diff,
         IReadOnlyList<(ReviewerKind Reviewer, Verdict Verdict)> roundVerdicts,
         int round,
+        ProjectProfile? profile,
         CancellationToken runToken,
         CancellationToken stoppingToken)
     {
@@ -1238,7 +1329,10 @@ internal sealed partial class RunOrchestrator(
             diffLines,
             protectedPaths,
             roundVerdicts.Select(static v => v.Verdict.Decision).ToArray(),
-            round));
+            round)
+        {
+            TestsUncounted = !testReport.TestsCounted,
+        });
 
         await log.AddAsync(
             context,
@@ -1283,7 +1377,8 @@ internal sealed partial class RunOrchestrator(
             testReport,
             log.Redactor,
             policy: policyResult,
-            cost: runCost);
+            cost: runCost,
+            profile: profile);
 
         var request = new PullRequestRequest(run.Id, owner, repo, run.BaseSha, title, body, commitMessage);
 

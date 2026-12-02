@@ -102,6 +102,10 @@ export interface ProblemDetails {
   instance?: string | null
 }
 
+export type ProjectProfileKind = "dotnet" | "node" | "python" | "java" | "custom"
+
+export type ProjectProfileOrigin = "config" | "detected"
+
 export interface PullRequestInfo {
   number: number
   url: string
@@ -154,6 +158,7 @@ export type RunEvent =
   | RunEventPullRequestOpened
   | RunEventSentryContextAttached
   | RunEventSentryContextUnavailable
+  | RunEventProjectProfileResolved
 
 export interface RunEventAnalysisRejected {
   type: "AnalysisRejected"
@@ -229,6 +234,23 @@ export interface RunEventOutputAppended {
 export interface RunEventOutputTruncated {
   type: "OutputTruncated"
   maxBytes?: number
+  seq: number
+  runId: string
+  stageId?: string | null
+  at: string
+}
+
+export interface RunEventProjectProfileResolved {
+  type: "ProjectProfileResolved"
+  profile: ProjectProfileKind
+  origin: ProjectProfileOrigin
+  workdir: string
+  install: string | null
+  build: string | null
+  test: string
+  testResults: string | null
+  testFormat: null | TestResultFormat
+  testsCounted: boolean
   seq: number
   runId: string
   stageId?: string | null
@@ -496,8 +518,13 @@ export interface TestReport {
   failedTestCases: TestCaseResult[]
   duration: string
   buildOutput?: string | null
+  preexistingFailures?: TestCaseResult[]
+  fixedTests?: string[]
+  testsCounted?: boolean
   passed?: boolean
 }
+
+export type TestResultFormat = "junit" | "trx" | "jest-json" | null
 
 export interface UpdateSecretsRequest {
   gitHubToken: string | null

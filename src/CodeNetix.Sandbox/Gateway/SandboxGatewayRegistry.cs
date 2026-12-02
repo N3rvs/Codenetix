@@ -55,6 +55,25 @@ public sealed class SandboxGatewayRegistry : ISandboxGateway
 
     public bool Revoke(Guid runId) => _sessions.TryRemove(runId, out _);
 
+    /// <summary>
+    /// Fija el perfil de proyecto de la sesión activa de <paramref name="runId"/> (historia 9.2): decide qué destinos deja
+    /// pasar el proxy <c>CONNECT</c>. Se olvida al revocar la sesión.
+    /// </summary>
+    public void SetProjectProfile(Guid runId, ProjectProfileKind profile)
+    {
+        while (_sessions.TryGetValue(runId, out var existing))
+        {
+            if (_sessions.TryUpdate(runId, existing with { Profile = profile }, existing))
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>Perfil de proyecto de la sesión activa de <paramref name="runId"/>, o <c>null</c> si aún no se ha resuelto.</summary>
+    public ProjectProfileKind? GetProjectProfile(Guid runId) =>
+        _sessions.TryGetValue(runId, out var entry) ? entry.Profile : null;
+
     public bool TryGet(Guid runId, out SandboxGatewaySession? session)
     {
         if (_sessions.TryGetValue(runId, out var entry))
@@ -221,5 +240,8 @@ public sealed class SandboxGatewayRegistry : ISandboxGateway
         return trimmed;
     }
 
-    private sealed record Entry(SandboxGatewaySession Session, byte[] TokenHash);
+    private sealed record Entry(SandboxGatewaySession Session, byte[] TokenHash)
+    {
+        public ProjectProfileKind? Profile { get; init; }
+    }
 }

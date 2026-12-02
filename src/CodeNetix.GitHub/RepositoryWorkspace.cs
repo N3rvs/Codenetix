@@ -425,11 +425,6 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             TarEntry? entry;
             while ((entry = await reader.GetNextEntryAsync(copyData: false, cancellationToken).ConfigureAwait(false)) is not null)
             {
-                if (++entryCount > MaxWorkspaceTarEntries)
-                {
-                    throw new RepositoryPreparationException($"el tar del Sandbox supera el límite máximo de {MaxWorkspaceTarEntries} entradas");
-                }
-
                 // Ignorar metadatos PAX (p. ej. GlobalExtendedAttributes), enlaces y tipos especiales antes de evaluar el prefijo.
                 if (entry.EntryType is not (TarEntryType.Directory or TarEntryType.RegularFile or TarEntryType.V7RegularFile))
                 {
@@ -484,6 +479,12 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 if (IsExcludedWorkspacePath(relative, entry.EntryType == TarEntryType.Directory, trackedFiles))
                 {
                     continue;
+                }
+
+                // Historia 9.2: el límite cuenta solo lo que se escribe (no bin/, obj/ ni node_modules/ excluidos).
+                if (++entryCount > MaxWorkspaceTarEntries)
+                {
+                    throw new RepositoryPreparationException($"el tar del Sandbox supera el límite máximo de {MaxWorkspaceTarEntries} entradas");
                 }
 
                 var destinationPath = Path.GetFullPath(Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
@@ -570,8 +571,10 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                 return true;
             }
 
+            // node_modules (historia 9.2): lo instala el perfil node dentro de /workspace y nunca va al PR.
             if (string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segment, "node_modules", StringComparison.Ordinal))
             {
                 hasBuildArtifactSegment = true;
             }

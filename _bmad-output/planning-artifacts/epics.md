@@ -827,3 +827,24 @@ para empezar sin tokens personales, sin consola y con una credencial que control
 **Y** `CODENETIX__GitHub__Token` tiene prioridad sobre la app, la app sobre el token guardado en el Panel y este sobre `GH_TOKEN`/`GITHUB_TOKEN` del equipo; el Panel dice cuál manda
 **Y** en "Lanzar trabajo", la pestaña "Mis repos" muestra un selector de repo con búsqueda, sus issues abiertas (sin PRs) y un botón "Arreglar" en cada una; "Pegar enlace" sigue disponible
 **Y** la `pem`, el `client_secret`, el `webhook_secret` y los tokens de instalación nunca se devuelven ni aparecen en logs; solo las dos rutas de vuelta desde GitHub funcionan sin `admin-token` (FR4, AD-13, AD-17)
+
+### Story 9.2: Cualquier proyecto — perfiles de instalación y pruebas
+
+Como usuario con repos en TypeScript, Python, Java o .NET,
+quiero que CodeNetix sepa instalar, compilar y probar mi proyecto (detectándolo o leyendo `codenetix.yml`),
+para usar la fábrica con cualquier lenguaje y sin que tests que ya fallaban bloqueen el trabajo.
+
+**Criterios de aceptación:**
+
+**Dado** un repo .NET sin configuración
+**Cuando** se lanza una Ejecución
+**Entonces** el perfil `dotnet` se detecta y se ejecutan exactamente los mismos `dotnet build`/`dotnet test` con TRX de siempre
+**Y** un repo con `package.json` se detecta como `node`: instala según el lockfile (`npm ci`, `corepack pnpm install --frozen-lockfile`, `corepack yarn install`) y prueba con Vitest (JUnit) o Jest (JSON), o con `npm test` sin informe
+**Y** la sección opcional `project` de `codenetix.yml` (`profile`, `workdir`, `install`, `build`, `test`, `test_results`, `test_format`, `timeout_minutes`) manda sobre la detección; un valor inválido (p. ej. `workdir` con `..`) falla con un mensaje claro sin ejecutar nada
+**Y** los comandos se ejecutan solo dentro del Sandbox con `sh -c`, en `workdir` y como `sandbox`, con `$CODENETIX_RESULTS` como carpeta vacía de informes
+**Y** se leen JUnit XML (Surefire, Gradle, pytest, Vitest), TRX y Jest JSON sin DTD ni entidades externas, con un máximo de 200 archivos de 20 MB
+**Y** la línea base guarda el resultado de cada test: solo bloquea un test que pasaba (o es nuevo) y ahora falla; los fallos previos aparecen en la PR sin bloquear
+**Y** sin informe decide el código de salida y la PR y el Panel dicen que no se pudieron contar las pruebas (siempre "Requiere atención")
+**Y** si nada encaja la Ejecución falla antes de programar con "No sé cómo probar este proyecto: añade `project.test` en codenetix.yml", y un proyecto Python o Java falla con "la imagen del Sandbox aún no trae sus herramientas"
+**Y** la salida de red del Sandbox es por perfil (NuGet para `dotnet`; `registry.npmjs.org`, `registry.yarnpkg.com` y `repo.yarnpkg.com` para `node`) más `CODENETIX__Sandbox__ExtraAllowedHosts` del operador; el repo nunca la amplía
+**Y** el Programador recibe el perfil y los comandos, y el evento `ProjectProfileResolved` muestra en el Panel el perfil, su origen y los comandos

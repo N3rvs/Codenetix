@@ -119,6 +119,8 @@ function summarizeEvent(ev: RunEvent): string {
       return `Sentry ${ev.sentryIssueId}: ${ev.frames} marcos, ${ev.breadcrumbs} migas${ev.truncated ? ' (recortado)' : ''}`
     case 'SentryContextUnavailable':
       return `Sin contexto de Sentry: ${ev.reason}`
+    case 'ProjectProfileResolved':
+      return `Perfil ${ev.profile} (${ev.origin === 'config' ? 'codenetix.yml' : 'detectado'}): ${ev.test}${ev.testsCounted ? '' : ' · pruebas sin contar'}`
     case 'SandboxCreated':
       return ev.image
     case 'SandboxReleased':

@@ -8,7 +8,8 @@ namespace CodeNetix.Sandbox;
 /// (<c>"&lt;sha256&gt;  ./&lt;ruta&gt;\0"</c>, el formato de <c>sha256sum -z</c>) y por enlace simbólico
 /// (<c>"L &lt;destino&gt; ./&lt;ruta&gt;\0"</c>), ordenados por bytes (como <c>LC_ALL=C sort -z</c>) y resumidos con
 /// SHA-256. Se calcula al subir el tar del <c>BaseSha</c> y se compara con la que <see cref="Script"/> calcula dentro
-/// del contenedor, así que ambos lados deben producir exactamente los mismos bytes.
+/// del contenedor, así que ambos lados deben producir exactamente los mismos bytes. Las carpetas <c>node_modules</c>
+/// (las instala el perfil node, historia 9.2) no cuentan en ninguno de los dos lados: ver <see cref="IsExcluded"/>.
 /// </summary>
 internal sealed class WorkspaceManifest
 {
@@ -16,8 +17,15 @@ internal sealed class WorkspaceManifest
     /// Script de <c>sh -c</c> (en <c>/workspace</c>) que imprime <c>"&lt;sha256&gt;  -"</c> con la huella del árbol actual.
     /// </summary>
     public const string Script =
-        "export LC_ALL=C; set -e; { find . -mindepth 1 -type f -exec sha256sum -z -- {} + ; "
-        + "find . -mindepth 1 -type l -printf 'L %l %p\\0'; } | sort -z | sha256sum";
+        "export LC_ALL=C; set -e; { find . -mindepth 1 -name node_modules -prune -o -type f -exec sha256sum -z -- {} + ; "
+        + "find . -mindepth 1 -name node_modules -prune -o -type l -printf 'L %l %p\\0'; } | sort -z | sha256sum";
+
+    /// <summary>Carpeta que nunca forma parte de la huella ni del tar exportado (historia 9.2).</summary>
+    public const string ExcludedDirectory = "node_modules";
+
+    /// <summary><c>true</c> si algún segmento de <paramref name="path"/> es <see cref="ExcludedDirectory"/> (como <c>find -name … -prune</c>).</summary>
+    public static bool IsExcluded(string path) =>
+        path.Split('/').Any(segment => string.Equals(segment, ExcludedDirectory, StringComparison.Ordinal));
 
     private readonly List<byte[]> _records = [];
 

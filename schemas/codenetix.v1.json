@@ -55,6 +55,66 @@
         "coder": { "type": "string", "minLength": 1 },
         "reviewers": { "type": "string", "minLength": 1 }
       }
+    },
+    "project": {
+      "description": "Cómo se instala, se compila y se prueba el proyecto. Todo es opcional: lo que falta se detecta (dotnet, node, python, java). Los comandos se ejecutan dentro del Sandbox con sh -c, nunca en el host.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "description": "Perfil del proyecto. Si falta, se detecta a partir de los archivos de workdir.",
+          "enum": ["dotnet", "node", "python", "java", "custom"]
+        },
+        "workdir": {
+          "description": "Subcarpeta en la que se ejecutan los comandos (monorepos): relativa, sin '..' y dentro del repositorio.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$))[^\\u0000-\\u001f]+$"
+        },
+        "install": {
+          "description": "Comando de instalación de dependencias (p. ej. npm ci).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "build": {
+          "description": "Comando de compilación (p. ej. npm run build --if-present).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "test": {
+          "description": "Comando de pruebas. Obligatorio con profile: custom. $CODENETIX_RESULTS es una carpeta vacía para los informes.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "test_results": {
+          "description": "Glob de los informes de resultados, relativo a workdir o con $CODENETIX_RESULTS (p. ej. $CODENETIX_RESULTS/*.xml); sin rutas absolutas ni '..'. Sin él, un comando propio se juzga por su código de salida.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$))[^\\u0000-\\u001f]+$"
+        },
+        "test_format": {
+          "description": "Formato de los informes. Si falta, se deduce del perfil o del contenido.",
+          "enum": ["junit", "trx", "jest-json"]
+        },
+        "timeout_minutes": {
+          "description": "Tiempo máximo de cada comando, en minutos.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "if": {
+        "properties": { "profile": { "const": "custom" } },
+        "required": ["profile"]
+      },
+      "then": {
+        "required": ["test"]
+      }
     }
   }
 }

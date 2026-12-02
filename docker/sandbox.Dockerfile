@@ -3,7 +3,7 @@
 # repositorio. Construir desde la raíz del repositorio:
 #   docker build -f docker/sandbox.Dockerfile -t codenetix-sandbox .
 #
-# - SDK de .NET 10 + Node 24 LTS (sin @anthropic-ai/claude-code: se instala en el volumen codenetix-tools, 2.3).
+# - SDK de .NET 10 + Node 24 LTS con npm y corepack para pnpm/yarn (sin @anthropic-ai/claude-code: se instala en el volumen codenetix-tools, 2.3).
 # - /tools (volumen codenetix-tools) es del usuario sandbox para que la provisión inicial pueda escribir en él, y
 #   /tools/node_modules/.bin:/tools/bin van primero en el PATH.
 # - Usuario no root "sandbox" (uid/gid 1000) y WORKDIR /workspace (volumen codenetix-ws-<runId>).
@@ -14,12 +14,13 @@ FROM node:24-bookworm-slim AS node
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0
 
-# Node 24 LTS (binario oficial de la imagen node:24) con npm y npx.
+# Node 24 LTS (binario oficial de la imagen node:24) con npm, npx y corepack (pnpm y yarn, historia 9.2).
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
- && node --version && npm --version
+ && ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && node --version && npm --version && corepack --version
 
 # Usuario sandbox con uid/gid 1000 (si la base ya trae un usuario o grupo 1000, se elimina).
 RUN set -eux; \

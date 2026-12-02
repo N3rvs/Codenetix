@@ -53,7 +53,8 @@ internal static class PullRequestBodyBuilder
         ISecretRedactor redactor,
         decimal? costUsd = null,
         PolicyResult? policy = null,
-        RunCostSummary? cost = null)
+        RunCostSummary? cost = null,
+        ProjectProfile? profile = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(verdicts);
@@ -123,10 +124,25 @@ internal static class PullRequestBodyBuilder
 
         // 4. TestReport
         sb.AppendLine("## Informe de tests");
+        if (profile is not null)
+        {
+            var origin = profile.Origin == ProjectProfileOrigin.Config ? "configurado en codenetix.yml" : "detectado";
+            sb.AppendLine($"- Perfil: {InlineCode(profile.Kind.ToString().ToLowerInvariant())} ({origin}){(profile.Workdir is "." ? string.Empty : $" en {InlineCode(CollapseSingleLine(profile.Workdir))}")}");
+            sb.AppendLine($"- Comando de pruebas: {InlineCode(CollapseSingleLine(profile.Test))}");
+        }
+
         sb.AppendLine($"- Compilación: {(testReport.BuildSucceeded ? "OK" : "Fallida")}");
-        sb.AppendLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"- Tests: {testReport.TotalTests} totales, {testReport.PassedTests} pasados, {testReport.FailedTests} fallidos, {testReport.SkippedTests} omitidos"));
+        if (!testReport.TestsCounted)
+        {
+            sb.AppendLine("- **No se pudieron contar las pruebas:** el perfil no produce informe de resultados; se ha decidido por el código de salida (evidencia débil, revísalo a mano).");
+        }
+        else
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Tests: {testReport.TotalTests} totales, {testReport.PassedTests} pasados, {testReport.FailedTests} fallidos, {testReport.SkippedTests} omitidos"));
+        }
+
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Tests nuevos: {testReport.NewTests.Count}"));
         foreach (var testName in testReport.NewTests.Take(MaxNewTestsListed))
         {
@@ -136,6 +152,31 @@ internal static class PullRequestBodyBuilder
         if (testReport.NewTests.Count > MaxNewTestsListed)
         {
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  - … y {testReport.NewTests.Count - MaxNewTestsListed} más"));
+        }
+
+        if (testReport.FixedTests.Count > 0)
+        {
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Tests que fallaban y ahora pasan: {testReport.FixedTests.Count}"));
+            foreach (var testName in testReport.FixedTests.Take(MaxNewTestsListed))
+            {
+                sb.AppendLine($"  - {InlineCode(CollapseSingleLine(testName))}");
+            }
+        }
+
+        if (testReport.PreexistingFailures.Count > 0)
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Fallos previos que no bloquean (ya fallaban antes del cambio): {testReport.PreexistingFailures.Count}"));
+            foreach (var failure in testReport.PreexistingFailures.Take(MaxNewTestsListed))
+            {
+                sb.AppendLine($"  - {InlineCode(CollapseSingleLine(failure.Name))}");
+            }
+
+            if (testReport.PreexistingFailures.Count > MaxNewTestsListed)
+            {
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  - … y {testReport.PreexistingFailures.Count - MaxNewTestsListed} más"));
+            }
         }
 
         sb.AppendLine();
