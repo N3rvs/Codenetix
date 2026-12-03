@@ -341,6 +341,8 @@ public sealed class ReviewerTests : IDisposable
             ["CODENETIX:Agents:Reviewers:Security:Model"] = "qwen2.5-coder:32b",
             ["CODENETIX:Agents:Reviewers:Quality:Provider"] = "Anthropic",
             ["CODENETIX:Agents:Reviewers:Quality:Model"] = "claude-opus-4",
+            // Salida estructurada activada a mano (por defecto Anthropic recibe el esquema en el prompt).
+            ["CODENETIX:Providers:Anthropic:StructuredOutput"] = "true",
             // Tests no tiene override → usa el general de Reviewers o Analyst (Anthropic / claude-sonnet-5-5).
         };
 

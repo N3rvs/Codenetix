@@ -9,7 +9,7 @@ namespace CodeNetix.Host.Configuration;
 /// <list type="bullet">
 /// <item>Proveedor: <c>CODENETIX__Agents__&lt;Rol&gt;__Provider</c>; si no, el único con key, o <c>Anthropic</c> si hay varios.</item>
 /// <item>URL: <c>CODENETIX__Providers__&lt;Nombre&gt;__BaseUrl</c>; por defecto la de Anthropic u OpenAI, obligatoria en el resto.</item>
-/// <item>Salida estructurada: <c>__StructuredOutput</c>; por defecto <c>true</c> en Anthropic y OpenAI, <c>false</c> en el resto.</item>
+/// <item>Salida estructurada: <c>__StructuredOutput</c>; por defecto <c>true</c> solo en OpenAI (Anthropic y el resto reciben el esquema en el prompt).</item>
 /// <item>Modelo: <c>CODENETIX__Agents__&lt;Rol&gt;__Model</c>; por defecto <c>claude-sonnet-5-5</c> o <c>gpt-5</c>, obligatorio en el resto.</item>
 /// </list>
 /// Una configuración incoherente devuelve los motivos (modo <c>Diagnostic</c>), que nombran variables y nunca valores secretos.
@@ -198,7 +198,10 @@ internal static class AgentEndpointResolver
             return (null, reasons);
         }
 
-        var structuredOutput = provider.StructuredOutput ?? IsKnown(name);
+        // Anthropic (API compatible con OpenAI) rechaza json_schema sin "strict": true, y el modo estricto no admite
+        // parte de nuestros esquemas (longitudes, límites). Por defecto se le pasa el esquema en el prompt; la
+        // respuesta se valida igual en local. Solo OpenAI usa salida estructurada por defecto.
+        var structuredOutput = provider.StructuredOutput ?? string.Equals(name, OpenAI, StringComparison.OrdinalIgnoreCase);
         return (new AgentEndpoint(name, baseUrl, provider.ApiKey!.Trim(), model, structuredOutput), []);
     }
 
@@ -232,9 +235,6 @@ internal static class AgentEndpointResolver
 
         return baseUrl;
     }
-
-    private static bool IsKnown(string name) =>
-        string.Equals(name, Anthropic, StringComparison.OrdinalIgnoreCase) || string.Equals(name, OpenAI, StringComparison.OrdinalIgnoreCase);
 
     private static string? DefaultBaseUrl(string name) =>
         string.Equals(name, Anthropic, StringComparison.OrdinalIgnoreCase) ? AnthropicBaseUrl
