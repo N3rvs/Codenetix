@@ -5,7 +5,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   Manual: 'Manual',
   GitHub: 'GitHub',
   GitHubAction: 'GitHub Action',
-  GitHubActions: 'GitHub Actions',
+  GitHubActions: 'CI',
   Sentry: 'Sentry',
 }
 

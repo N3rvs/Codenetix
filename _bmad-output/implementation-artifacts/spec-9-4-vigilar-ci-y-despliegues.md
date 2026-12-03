@@ -2,7 +2,7 @@
 title: 'Historia 9.4: Vigilar el CI y los despliegues'
 type: 'feature'
 created: '2026-12-02'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '521d00e'
 route: 'dispatch'
 review_loop_iteration: 0

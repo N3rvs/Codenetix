@@ -16,6 +16,7 @@ export interface LaunchWorkModalProps {
   onRunLaunched: (runId: string) => void
   onRefreshRuns: () => void
   onLogout: (reason?: string) => void
+  onCiWatchChanged?: () => void
 }
 
 export type LaunchPhase = 'idle' | 'submitting' | 'waiting'
@@ -156,6 +157,7 @@ export function LaunchWorkModal({
   onRunLaunched,
   onRefreshRuns,
   onLogout,
+  onCiWatchChanged,
 }: LaunchWorkModalProps) {
   const [tab, setTab] = useState<LaunchTab>(initialTab)
   const [url, setUrl] = useState('')
@@ -314,13 +316,16 @@ export function LaunchWorkModal({
 
         {tab === 'repos' ? (
           <div className="modal-form">
-            <p className="modal-description">Elige un repo, mira sus issues abiertas y pulsa «Arreglar» en la que quieras.</p>
+            <p className="modal-description">
+              Elige un repo para ver sus issues abiertas o activa «Vigilar CI» para vigilar su rama principal.
+            </p>
             <RepoIssuePicker
               token={token}
               disabled={busy}
               onFix={(issueUrl) => void launch(issueUrl)}
               onLogout={onLogout}
               onNoCredentials={handleNoCredentials}
+              onWatchChanged={() => onCiWatchChanged?.()}
             />
             {error ? (
               <div className="error-banner" role="alert">

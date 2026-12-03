@@ -1,5 +1,6 @@
 import type {
   CancelRunResponse,
+  CiWatchOverviewResponse,
   CreateGitHubAppManifestRequest,
   EventResponse,
   GitHubAppDisconnectResponse,
@@ -9,12 +10,15 @@ import type {
   GitHubRepositoryResponse,
   IgnoredEventSummary,
   ProblemDetails,
+  RunChecksResponse,
   RunEvent,
   RunResponse,
   RunState,
   RunSummary,
   PanelSecretId,
   SecretsSettingsResponse,
+  SetCiWatchedRepositoryRequest,
+  SetCiWatchedRepositoryResponse,
   SubmitManualEventRequest,
   SubmitManualEventResponse,
   UpdateSecretsRequest,
@@ -488,6 +492,58 @@ export function fetchGitHubIssues(
   return authorizedJson<GitHubIssueResponse[]>(
     token,
     `${GITHUB_REPOSITORIES_URL}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`,
+    { signal },
+  )
+}
+
+// --- Vigilar el CI y comprobaciones de PR (historia 9.4) -----------------------------------------
+
+export const CI_WATCH_URL = '/api/ci'
+export const PR_CHECKS_POLL_INTERVAL_MS = 60_000
+export const PR_CHECKS_MAX_POLL_DURATION_MS = 2 * 60 * 60 * 1000
+
+/** Resumen de vigilancia del CI: repos vigilados, fallos detectados y aviso de permisos si falta alguno. */
+export function fetchCiWatchOverview(
+  token: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<CiWatchOverviewResponse> {
+  return authorizedJson<CiWatchOverviewResponse>(
+    token,
+    `${CI_WATCH_URL}?limit=${encodeURIComponent(String(limit))}`,
+    { signal },
+  )
+}
+
+/** Activa o desactiva «Vigilar CI» sobre un repositorio (`PUT /api/ci/repositories/{owner}/{repo}`). */
+export function setCiWatchedRepository(
+  token: string,
+  owner: string,
+  repo: string,
+  watched: boolean,
+  signal?: AbortSignal,
+): Promise<SetCiWatchedRepositoryResponse> {
+  const body: SetCiWatchedRepositoryRequest = { watched }
+  return authorizedJson<SetCiWatchedRepositoryResponse>(
+    token,
+    `${CI_WATCH_URL}/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    {
+      method: 'PUT',
+      signal,
+      body: JSON.stringify(body),
+    },
+  )
+}
+
+/** Estado combinado de las comprobaciones del commit de la PR publicada por una Ejecución (`GET /api/runs/{id}/checks`). */
+export function fetchRunChecks(
+  token: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<RunChecksResponse> {
+  return authorizedJson<RunChecksResponse>(
+    token,
+    `/api/runs/${encodeURIComponent(runId)}/checks`,
     { signal },
   )
 }
