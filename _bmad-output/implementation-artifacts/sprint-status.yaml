@@ -1,4 +1,4 @@
-# STATUS DEFINITIONS:
+﻿# STATUS DEFINITIONS:
 # ==================
 # Epic Status:
 #   - backlog: Epic not yet started
@@ -37,18 +37,18 @@ story_location: C:\dev\Codenetix/_bmad-output/implementation-artifacts
 development_status:
   epic-1: done
   1-1-arrancar-codenetix-con-un-comando: done
-  1-2-configurar-la-instancia-y-modo-diagnóstico: done
+  1-2-configurar-la-instancia-y-modo-diagnÃ³stico: done
   1-3-acceso-seguro-al-panel-y-la-api: done
   1-4-lanzar-trabajo-con-codenetix-fix: done
-  1-5-autorización-del-disparador: done
-  1-6-ejecución-con-máquina-de-estados-visible: done
-  1-7-clonar-y-leer-la-configuración-del-repositorio: done
+  1-5-autorizaciÃ³n-del-disparador: done
+  1-6-ejecuciÃ³n-con-mÃ¡quina-de-estados-visible: done
+  1-7-clonar-y-leer-la-configuraciÃ³n-del-repositorio: done
   1-8-el-analista-genera-la-spec: done
   1-9-rechazo-temprano-con-aviso-en-la-issue: done
   epic-1-retrospective: optional
 
   epic-2: done
-  2-1-sandbox-efímero-por-ejecución: done
+  2-1-sandbox-efÃ­mero-por-ejecuciÃ³n: done
   2-2-red-aislada-y-egress-gateway: done
   2-3-el-programador-implementa-la-spec: done
   2-4-tests-obligatorios-con-reintentos: done
@@ -57,9 +57,9 @@ development_status:
 
   epic-3: done
   3-1-revisores-independientes-emiten-veredictos: done
-  3-2-rondas-de-revisión: done
+  3-2-rondas-de-revisiÃ³n: done
   3-3-pr-con-traza-completa: done
-  3-4-clasificación-de-riesgo-determinista: done
+  3-4-clasificaciÃ³n-de-riesgo-determinista: done
   3-5-aviso-en-la-issue-al-terminar: done
   epic-3-retrospective: optional
 
@@ -67,22 +67,22 @@ development_status:
   4-1-cadena-de-montaje-en-vivo: done
   4-2-terminal-en-vivo: done
   4-3-historial-de-ejecuciones: done
-  4-4-cancelar-una-ejecución: done
+  4-4-cancelar-una-ejecuciÃ³n: done
   4-5-lanzar-trabajo-desde-el-panel: done
   epic-4-retrospective: optional
 
   epic-5: done
   5-1-libro-de-presupuesto-y-coste-visible: done
-  5-2-corte-automático-por-presupuesto: done
+  5-2-corte-automÃ¡tico-por-presupuesto: done
   5-3-comportamiento-tras-un-reinicio: done
   epic-5-retrospective: optional
 
   epic-6: done
   6-1-modo-codenetix-action: done
-  6-2-acción-composite-publicada: done
+  6-2-acciÃ³n-composite-publicada: done
   6-3-ci-del-proyecto: done
-  6-4-publicación-firmada-de-imágenes: done
-  6-5-documentación-de-lanzamiento: done
+  6-4-publicaciÃ³n-firmada-de-imÃ¡genes: done
+  6-5-documentaciÃ³n-de-lanzamiento: done
   epic-6-retrospective: optional
 
   epic-7: done
@@ -96,3 +96,4 @@ development_status:
   epic-9: in-progress
   9-1-conectar-con-github-desde-el-panel: done
   9-2-cualquier-proyecto-perfiles-de-prueba: done
+  9-3-python-y-java-en-el-sandbox: done

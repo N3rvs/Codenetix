@@ -52,6 +52,9 @@ internal static class ProjectProfileResolver
     /// <summary>Venv de Python fuera de <c>/workspace</c> (no ensucia el diff).</summary>
     public const string PythonVenv = "/tmp/codenetix-venv";
 
+    /// <summary>Caché de proyecto de Gradle (<c>--project-cache-dir</c>) fuera de <c>/workspace</c> (historia 9.3).</summary>
+    public const string GradleProjectCacheDir = "/tmp/gradle-project";
+
     /// <summary>Herramientas que se buscan en la imagen.</summary>
     public static readonly IReadOnlyList<string> ProbedTools =
         ["dotnet", "node", "npm", "npx", "corepack", "python3", "uv", "poetry", "java", "mvn", "gradle"];
@@ -387,8 +390,9 @@ internal static class ProjectProfileResolver
                 Missing(facts, "Java", "java", "mvn"));
         }
 
+        // Historia 9.3: la caché del proyecto (.gradle/) va a /tmp para no ensuciar /workspace ni el diff.
         var wrapper = files.Contains("gradlew");
-        var gradle = wrapper ? "./gradlew" : "gradle";
+        var gradle = (wrapper ? "./gradlew" : "gradle") + " --project-cache-dir " + GradleProjectCacheDir;
         return new ProfileDefaults(
             null,
             $"{gradle} assemble",

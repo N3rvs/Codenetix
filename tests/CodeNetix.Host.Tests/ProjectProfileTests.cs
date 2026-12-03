@@ -125,8 +125,12 @@ public sealed class ProjectProfileTests : IDisposable
         Assert.Equal("**/target/surefire-reports/*.xml", maven.TestResults);
 
         var gradle = ProjectProfileResolver.Resolve(null, Facts(["build.gradle", "gradlew"], tools: tools)).Profile!;
-        Assert.Equal("./gradlew assemble", gradle.Build);
-        Assert.Equal("./gradlew test", gradle.Test);
+        // Historia 9.3: la caché del proyecto (.gradle) va a /tmp, nunca a /workspace ni a la PR.
+        Assert.Equal("./gradlew --project-cache-dir /tmp/gradle-project assemble", gradle.Build);
+        Assert.Equal("./gradlew --project-cache-dir /tmp/gradle-project test", gradle.Test);
+
+        var plainGradle = ProjectProfileResolver.Resolve(null, Facts(["build.gradle.kts"], tools: tools)).Profile!;
+        Assert.Equal("gradle --project-cache-dir /tmp/gradle-project test", plainGradle.Test);
         Assert.Equal("**/build/test-results/test/*.xml", gradle.TestResults);
     }
 
@@ -441,7 +445,9 @@ public sealed class ProjectProfileTests : IDisposable
 
         Assert.True(NuGetConnectProxy.IsAllowedForProfile("npm.corp.local:443", ProjectProfileKind.Node, settings));
         Assert.True(NuGetConnectProxy.IsAllowedForProfile("npm.corp.local:443", ProjectProfileKind.Dotnet, settings));
-        Assert.False(NuGetConnectProxy.IsAllowedForProfile("pypi.org:443", ProjectProfileKind.Python, settings));
+        // Historia 9.3: PyPI se abre para python (y solo para python).
+        Assert.True(NuGetConnectProxy.IsAllowedForProfile("pypi.org:443", ProjectProfileKind.Python, settings));
+        Assert.False(NuGetConnectProxy.IsAllowedForProfile("pypi.org:443", ProjectProfileKind.Node, settings));
 
         var registry = new SandboxGatewayRegistry();
         var runId = Guid.NewGuid();

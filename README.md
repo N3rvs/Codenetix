@@ -72,8 +72,14 @@ Si prefieres construir las imágenes desde el código fuente, ejecuta desde la r
 # Imagen principal de CodeNetix
 docker build -f docker/codenetix.Dockerfile -t codenetix .
 
-# Imagen del Sandbox: SDK de .NET 10 y Node 24 LTS (npm y corepack) con usuario no root `sandbox`
+# Imagen del Sandbox: SDK de .NET 10, Node 24 LTS (npm y corepack), Python 3.12 (pip, venv, uv y poetry) y
+# JDK 21 (Temurin) con Maven 3.9 y Gradle 8, con usuario no root `sandbox` (unos 2,6 GB en disco)
 docker build -f docker/sandbox.Dockerfile -t codenetix-sandbox .
+
+# Las imágenes base van fijadas por digest. Si tu Docker no puede descargar de ghcr.io, uv tiene la misma imagen
+# (mismo digest) en Docker Hub:
+docker build --build-arg UV_IMAGE=astral/uv:0.10.5@sha256:476133fa2aaddb4cbee003e3dc79a88d327a5dc7cb3179b7f02cabd8fdfbcc6e \
+  -f docker/sandbox.Dockerfile -t codenetix-sandbox .
 ```
 
 Al usar imágenes construidas localmente, puedes sustituir `ghcr.io/n3rvs/codenetix:v0.1.0` por `codenetix` y omitir
@@ -159,7 +165,7 @@ docker buildx imagetools inspect ghcr.io/n3rvs/codenetix-sandbox:v0.1.0 --format
   lectura, `/tmp` en memoria, `no-new-privileges`, usuario `1000:1000` y conectado únicamente a la red Docker
   `codenetix-sandbox` (`internal: true`, sin salida directa a internet). Toda comunicación externa pasa por el **Egress
   Gateway** (`gateway:8080/llm` para el Proveedor de modelos y `gateway:8081` como proxy `CONNECT` restringido a la
-  allowlist de NuGet; cualquier otro destino recibe `403` y emite `EgressBlocked`). Este aislamiento se verifica en CI
+  allowlist de registros del perfil del proyecto; cualquier otro destino recibe `403` y emite `EgressBlocked`). Este aislamiento se verifica en CI
   mediante la prueba de fuego de seguridad (Historia 2.5, `Category=SecurityFire`).
 - **Uso de keys propias (BYOK) y presupuesto:** CodeNetix funciona con tus propias claves (*Bring Your Own Key*) de
   Anthropic (`CODENETIX__Providers__Anthropic__ApiKey`), OpenAI (`CODENETIX__Providers__OpenAI__ApiKey`) o proveedores
@@ -178,8 +184,10 @@ docker buildx imagetools inspect ghcr.io/n3rvs/codenetix-sandbox:v0.1.0 --format
 | Contenedor | `codenetix-sbx-<shortId>`, etiquetas `codenetix.run=<runId>` y `codenetix.managed=true` |
 | Árbol de trabajo | Volumen `codenetix-ws-<runId>` en `/workspace`: solo los archivos versionados del commit base, nunca `.git` ni credenciales |
 | Herramientas | Volumen `codenetix-tools` en solo lectura en `/tools` (se conserva entre Ejecuciones) |
-| Red y Egress Gateway | Red Docker `codenetix-sandbox` (`internal: true`, sin salida directa a internet). El Sandbox solo alcanza `gateway`: `:8080/llm` (proxy inverso YARP hacia el Proveedor de `Coder`, sustituyendo el token efímero `cnx-run-<runId>-<nonce>` por la credencial real y registrando `TokensConsumed`) y `:8081` (proxy `CONNECT` TCP restringido a los registros del perfil del proyecto: NuGet para `dotnet`, npm/yarn para `node`; cualquier otro destino devuelve `403` y emite `EgressBlocked`) |
+| Red y Egress Gateway | Red Docker `codenetix-sandbox` (`internal: true`, sin salida directa a internet). El Sandbox solo alcanza `gateway`: `:8080/llm` (proxy inverso YARP hacia el Proveedor de `Coder`, sustituyendo el token efímero `cnx-run-<runId>-<nonce>` por la credencial real y registrando `TokensConsumed`) y `:8081` (proxy `CONNECT` TCP restringido a los registros del perfil del proyecto: NuGet para `dotnet`, npm/yarn para `node`, PyPI para `python`, Maven Central y Gradle para `java`; cualquier otro destino devuelve `403` y emite `EgressBlocked`) |
 | Aislamiento | Sistema de archivos raíz de solo lectura, `/tmp` en memoria, sin capacidades, `no-new-privileges`, usuario 1000:1000 |
+| Imagen | `codenetix-sandbox`: unos 2,6 GB en disco (790 MB comprimidos) con .NET 10, Node 24, Python 3.12 + uv + poetry, JDK 21, Maven 3.9 y Gradle 8. Una sola imagen para todos los perfiles |
+| `/tmp` | `tmpfs` de 2 GiB que cuenta dentro de `CODENETIX__Sandbox__MemoryMb`. Ahí viven `HOME`, el venv de Python y las cachés de NuGet, pip, uv, poetry, Maven (`/tmp/m2`) y Gradle (`GRADLE_USER_HOME=/tmp/gradle`). Un proyecto Maven + Gradle con el wrapper ocupa unos 175 MB; un proyecto Spring Boot típico, del orden de 0,5–1 GB |
 | Ciclo de vida | Se crea tras clonar el repositorio y se destruye (contenedor, volumen de trabajo y token del Gateway) al terminar la Ejecución, en cualquier Estado; al cancelarse se detiene en 10 s como máximo |
 
 Variables (todas opcionales):
@@ -211,8 +219,11 @@ raíz del repositorio (o en `project.workdir`), en este orden:
 | --- | --- | --- |
 | `dotnet` | `*.sln`, `*.slnx` o `*.csproj` | `dotnet build` y `dotnet test` con informe TRX (igual que siempre) |
 | `node` | `package.json` | Instala según el lockfile (`npm ci`, `corepack pnpm install --frozen-lockfile`, `corepack yarn install --immutable`/`--frozen-lockfile`; sin lockfile, `npm install`), `run build` si existe y prueba con Vitest (JUnit) o Jest (JSON); si no, `npm test` sin informe |
-| `python` | `pyproject.toml`, `setup.py` o `requirements*.txt` | venv en `/tmp`, `pip`/`uv`/`poetry` y `pytest --junitxml`. **La imagen del Sandbox aún no trae Python**: la Ejecución falla antes de programar con un mensaje claro |
-| `java` | `pom.xml` o `build.gradle(.kts)` | Maven o Gradle con informes JUnit. **La imagen aún no trae Java** (mismo aviso) |
+| `python` | `pyproject.toml`, `setup.py` o `requirements*.txt` | venv en `/tmp`: `uv sync` (con `uv.lock`), `poetry install` (con `poetry.lock`) o `pip install -r requirements*.txt` / `pip install -e .`; después `python -m pytest --junitxml` |
+| `java` | `pom.xml` o `build.gradle(.kts)` | Maven (`mvn -B -q -DskipTests install` y `mvn -B test`, informes de Surefire) o Gradle (`./gradlew` si hay wrapper, si no el `gradle` de la imagen; `assemble` y `test` con `--project-cache-dir /tmp/gradle-project`) |
+
+Con una imagen del Sandbox antigua que no trae las herramientas de un perfil, la Ejecución falla antes de programar con
+«Este proyecto es Python/Java y la imagen del Sandbox aún no trae sus herramientas»: reconstrúyela o actualízala.
 
 Si nada encaja, la Ejecución falla antes de programar: *"No sé cómo probar este proyecto: añade `project.test` en
 codenetix.yml"*. Para fijarlo tú, añade la sección `project` (todo es opcional; lo que falte se detecta):
@@ -243,16 +254,16 @@ project:
   test: node --test --test-reporter=junit --test-reporter-destination=$CODENETIX_RESULTS/node.xml
   test_results: $CODENETIX_RESULTS/*.xml
 
-# Python (cuando la imagen lo soporte, historia 9.3)
+# Python con pytest
 project:
   profile: python
   test: python -m pytest --junitxml=$CODENETIX_RESULTS/pytest.xml
   test_results: $CODENETIX_RESULTS/pytest.xml
 
-# Java con Gradle (ídem)
+# Java con Gradle
 project:
   profile: java
-  test: ./gradlew test
+  test: ./gradlew --project-cache-dir /tmp/gradle-project test
   test_results: "**/build/test-results/test/*.xml"
 
 # Comando propio sin informe: decide el código de salida
@@ -272,9 +283,36 @@ Cómo se decide:
   bloquean*. Además hace falta al menos un test nuevo en verde.
 - **Sin informe** (`test` propio sin `test_results`, o `npm test` sin framework conocido) decide el código de salida:
   la PR y el Panel avisan de que **no se pudieron contar las pruebas** y el cambio se marca siempre como *Requiere atención*.
-- La red del Sandbox depende del perfil: NuGet para `dotnet` (`AllowedNuGetHosts`), `registry.npmjs.org`,
-  `registry.yarnpkg.com` y `repo.yarnpkg.com` para `node`, más `CODENETIX__Sandbox__ExtraAllowedHosts`. Un
-  `codenetix.yml` nunca puede abrir destinos nuevos.
+- La red del Sandbox depende del perfil, más `CODENETIX__Sandbox__ExtraAllowedHosts` (un `codenetix.yml` nunca puede
+  abrir destinos nuevos). Todo es HTTPS (`:443`) por el proxy `CONNECT`, sin inspeccionar ni desactivar TLS:
+
+  | Perfil | Destinos |
+  | --- | --- |
+  | `dotnet` | `AllowedNuGetHosts` (por defecto `api.nuget.org`) |
+  | `node` | `registry.npmjs.org`, `registry.yarnpkg.com`, `repo.yarnpkg.com` |
+  | `python` | `pypi.org` (índice) y `files.pythonhosted.org` (paquetes) |
+  | `java` | `repo.maven.apache.org` y `repo1.maven.org` (Maven Central); `plugins.gradle.org` y `plugins-artifacts.gradle.org` (plugins de Gradle: el primero redirige al segundo); `services.gradle.org` y `downloads.gradle.org` (distribuciones de Gradle) |
+
+- **Gradle Wrapper y GitHub**: `services.gradle.org` redirige la distribución del wrapper a las *releases* de
+  `github.com`, y estas a `release-assets.githubusercontent.com`. Como `github.com` también acepta `git push` con
+  cualquier token (una vía para sacar código), esos dos hosts **no** forman parte del perfil `java`: solo se abren para
+  la Ejecución cuyo commit base ya trae `gradle/wrapper/gradle-wrapper.properties` en `workdir`, y solo mientras
+  CodeNetix ejecuta la instalación, la compilación y las pruebas del perfil; nunca durante la sesión del agente que
+  programa. Un wrapper que no está versionado (p. ej. uno que genere el agente) no puede descargar su distribución.
+
+- Si una dependencia viene de un registro que no está en la lista (p. ej. un Nexus o Artifactory privado), la
+  instalación falla y el informe dice qué host (`host:puerto`) se bloqueó y que, si el proyecto lo necesita, compruebes
+  que es un registro legítimo antes de añadirlo a `CODENETIX__Sandbox__ExtraAllowedHosts`: el destino lo elige el
+  código del repositorio, así que no se añade a ciegas.
+- Lo que generan las herramientas no llega a la PR: `node_modules`, `bin/` y `obj/`, y las salidas de Maven y Gradle
+  (`target/`, `build/` y `.gradle/`) salvo que esa carpeta ya tenga archivos versionados (una carpeta `build/` con
+  scripts propios se respeta). Si el repositorio versiona algo dentro de `node_modules` (p. ej. un `.keep`), solo esas
+  rutas exactas cuentan: la instalación (`npm ci` vacía `node_modules`) no las borra y un cambio o borrado real sí
+  llega a la PR.
+- Cada herramienta usa el proxy: npm, pnpm, yarn, pip, uv y poetry leen `HTTPS_PROXY`; la JVM no, así que CodeNetix
+  pasa `https.proxyHost`/`https.proxyPort` en `MAVEN_OPTS` y `GRADLE_OPTS` (válido también para el Gradle Wrapper) y,
+  como el transporte de Maven 3.9 ignora esas propiedades, la imagen escribe al arrancar `~/.m2/settings.xml` con el
+  proxy. Gradle corre sin demonio y sin descarga automática de JDK (*toolchains*): solo el JDK 21 de la imagen.
 - El evento `ProjectProfileResolved` muestra en el Panel el perfil, si viene de `codenetix.yml` o se ha detectado, y sus
   comandos.
 

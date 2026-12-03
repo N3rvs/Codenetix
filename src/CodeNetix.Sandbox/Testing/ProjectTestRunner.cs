@@ -68,15 +68,28 @@ internal sealed class ProjectTestRunner(SandboxGatewayRegistry? gateway = null) 
         }
 
         var resultsDir = NewResultsDirectory();
+        using var wrapperHosts = OpenProfileStepHosts(session, profile);
         try
         {
-            foreach (var (label, command) in SetupCommands(profile))
+            await PrepareProfileToolsAsync(session, profile, cancellationToken).ConfigureAwait(false);
+            var nodeModules = await SnapshotTrackedNodeModulesAsync(session, cancellationToken).ConfigureAwait(false);
+            try
             {
-                var setup = await RunStepAsync(session, profile, label, command, resultsDir, cancellationToken).ConfigureAwait(false);
-                if (setup.ExitCode != 0)
+                foreach (var (label, command) in SetupCommands(profile))
                 {
-                    return TestBaseline.Empty with { UnavailableReason = $"{label} falla antes del cambio (código {setup.ExitCode.ToString(CultureInfo.InvariantCulture)})" };
+                    _ = gateway?.TakeBlockedTargets(session.RunId);
+                    var setup = await RunStepAsync(session, profile, label, command, resultsDir, cancellationToken).ConfigureAwait(false);
+                    if (setup.ExitCode != 0)
+                    {
+                        var hint = BlockedHint(session.RunId);
+                        var reason = $"{label} falla antes del cambio (código {setup.ExitCode.ToString(CultureInfo.InvariantCulture)})";
+                        return TestBaseline.Empty with { UnavailableReason = hint.Length == 0 ? reason : $"{reason}. {hint}" };
+                    }
                 }
+            }
+            finally
+            {
+                await RestoreTrackedNodeModulesAsync(session, nodeModules, cancellationToken).ConfigureAwait(false);
             }
 
             // Sin informe no hay nada que comparar: las pruebas de la línea base no se ejecutan.
@@ -109,35 +122,55 @@ internal sealed class ProjectTestRunner(SandboxGatewayRegistry? gateway = null) 
 
         var stopwatch = Stopwatch.StartNew();
         var resultsDir = NewResultsDirectory();
+        using var wrapperHosts = OpenProfileStepHosts(session, profile);
         try
         {
+            await PrepareProfileToolsAsync(session, profile, cancellationToken).ConfigureAwait(false);
+
             // Instalación y compilación en cada intento: el Programador puede haber cambiado dependencias.
-            foreach (var (label, command) in SetupCommands(profile))
+            // Lo versionado bajo node_modules se guarda antes y se restaura después (npm ci lo borraría).
+            var nodeModules = await SnapshotTrackedNodeModulesAsync(session, cancellationToken).ConfigureAwait(false);
+            try
             {
-                var setup = await RunStepAsync(session, profile, label, command, resultsDir, cancellationToken).ConfigureAwait(false);
-                if (setup.ExitCode != 0)
+                foreach (var (label, command) in SetupCommands(profile))
                 {
-                    stopwatch.Stop();
-                    var output = DotnetTestRunner.CombineOutput(setup.StdOut, setup.StdErr);
-                    return new TestReport(
-                        BuildSucceeded: false,
-                        TotalTests: 0,
-                        PassedTests: 0,
-                        FailedTests: 0,
-                        SkippedTests: 0,
-                        NewTests: [],
-                        FailedTestCases: [],
-                        Duration: stopwatch.Elapsed,
-                        BuildOutput: DotnetTestRunner.CombineOutput($"Ha fallado {label} ({command}) con código {setup.ExitCode.ToString(CultureInfo.InvariantCulture)}:", output))
+                    _ = gateway?.TakeBlockedTargets(session.RunId);
+                    var setup = await RunStepAsync(session, profile, label, command, resultsDir, cancellationToken).ConfigureAwait(false);
+                    if (setup.ExitCode != 0)
                     {
-                        TestsCounted = profile.TestsCounted,
-                    };
+                        stopwatch.Stop();
+                        // El aviso de destinos bloqueados va al final: CombineOutput conserva la cola si recorta.
+                        var output = DotnetTestRunner.CombineOutput(DotnetTestRunner.CombineOutput(setup.StdOut, setup.StdErr), BlockedHint(session.RunId));
+                        return new TestReport(
+                            BuildSucceeded: false,
+                            TotalTests: 0,
+                            PassedTests: 0,
+                            FailedTests: 0,
+                            SkippedTests: 0,
+                            NewTests: [],
+                            FailedTestCases: [],
+                            Duration: stopwatch.Elapsed,
+                            BuildOutput: DotnetTestRunner.CombineOutput($"Ha fallado {label} ({command}) con código {setup.ExitCode.ToString(CultureInfo.InvariantCulture)}:", output))
+                        {
+                            TestsCounted = profile.TestsCounted,
+                        };
+                    }
                 }
+            }
+            finally
+            {
+                await RestoreTrackedNodeModulesAsync(session, nodeModules, cancellationToken).ConfigureAwait(false);
             }
 
             await PrepareResultsDirectoryAsync(session, resultsDir, cancellationToken).ConfigureAwait(false);
+            _ = gateway?.TakeBlockedTargets(session.RunId);
             var test = await RunStepAsync(session, profile, "las pruebas", profile.Test, resultsDir, cancellationToken).ConfigureAwait(false);
             var testOutput = DotnetTestRunner.CombineOutput(test.StdOut, test.StdErr);
+            if (test.ExitCode != 0)
+            {
+                // Gradle o Maven pueden descargar dependencias en la propia fase de pruebas.
+                testOutput = DotnetTestRunner.CombineOutput(testOutput, BlockedHint(session.RunId));
+            }
 
             if (!profile.TestsCounted)
             {
@@ -207,7 +240,75 @@ internal sealed class ProjectTestRunner(SandboxGatewayRegistry? gateway = null) 
         }
     }
 
+    /// <summary>
+    /// Historia 9.3: si el perfil es <c>java</c> y el commit base trae un Gradle Wrapper en <c>workdir</c>, abre
+    /// <see cref="SandboxOptions.GradleWrapperDownloadHosts"/> solo para esta Ejecución y solo mientras CodeNetix ejecuta
+    /// la instalación, la compilación y las pruebas (el lease se libera al terminar; durante la sesión del agente que
+    /// programa siguen cerrados). En otro caso no abre nada.
+    /// </summary>
+    internal IDisposable OpenProfileStepHosts(ISandboxSession session, ProjectProfile profile) =>
+        gateway is not null
+        && profile.Kind == ProjectProfileKind.Java
+        && session is SandboxSession sandbox
+        && sandbox.BaseFacts.HasGradleWrapperIn(profile.Workdir)
+            ? gateway.AllowTemporarily(session.RunId, SandboxOptions.GradleWrapperDownloadHosts)
+            : NoHosts.Instance;
+
+    private static Task<string?> SnapshotTrackedNodeModulesAsync(ISandboxSession session, CancellationToken cancellationToken) =>
+        session is SandboxSession sandbox ? sandbox.SnapshotTrackedNodeModulesAsync(cancellationToken) : Task.FromResult<string?>(null);
+
+    private static async Task RestoreTrackedNodeModulesAsync(ISandboxSession session, string? snapshot, CancellationToken cancellationToken)
+    {
+        if (snapshot is not null && session is SandboxSession sandbox)
+        {
+            await sandbox.RestoreTrackedNodeModulesAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class NoHosts : IDisposable
+    {
+        public static readonly NoHosts Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
+
+    /// <summary>
+    /// Historia 9.3: para <c>java</c>, vuelve a ejecutar el punto de entrada de la imagen, que escribe
+    /// <c>~/.m2/settings.xml</c> con el proxy si falta (p. ej. si el agente lo ha borrado). De mejor esfuerzo: con una
+    /// imagen antigua, sin ese script, no hace nada.
+    /// </summary>
+    private static async Task PrepareProfileToolsAsync(ISandboxSession session, ProjectProfile profile, CancellationToken cancellationToken)
+    {
+        if (profile.Kind != ProjectProfileKind.Java)
+        {
+            return;
+        }
+
+        _ = await session.ExecAsync(new SandboxCommand(SandboxEntrypoint, ["true"]) { Timeout = ProbeTimeout }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Punto de entrada de la imagen del Sandbox (<c>docker/sandbox-entrypoint.sh</c>).</summary>
+    internal const string SandboxEntrypoint = "codenetix-sandbox-entrypoint";
+
     private static string NewResultsDirectory() => $"/tmp/codenetix-results-{Guid.NewGuid():N}";
+
+    /// <summary>
+    /// Aviso en español con los destinos que el proxy ha bloqueado durante el último paso (historia 9.3), o cadena vacía.
+    /// Sirve para que un fallo de instalación por un registro privado diga qué host falta y cómo abrirlo.
+    /// </summary>
+    private string BlockedHint(Guid runId)
+    {
+        var blocked = gateway?.TakeBlockedTargets(runId) ?? [];
+        return blocked.Count == 0
+            ? string.Empty
+            : BlockedHintFor(blocked);
+    }
+
+    internal static string BlockedHintFor(IReadOnlyList<string> blocked) =>
+        $"El proxy del Sandbox ha bloqueado la salida a {string.Join(", ", blocked)}. Si el proyecto lo necesita, comprueba "
+        + $"que es un registro legítimo antes de añadirlo a {NuGetConnectProxy.ExtraAllowedHostsVariable} (host:puerto, separados por comas).";
 
     /// <summary>Ejecuta <paramref name="command"/> con <c>sh -c</c> en <c>workdir</c>; un timeout es un error del Sandbox.</summary>
     private static async Task<SandboxExecResult> RunStepAsync(

@@ -428,6 +428,48 @@ public sealed class ReviewerTests : IDisposable
     }
 
     [Fact]
+    public async Task ComputeDiffAsync_excludes_untracked_maven_and_gradle_outputs_but_keeps_tracked_build_sources()
+    {
+        using var repos = new LocalGitRepos();
+        repos.Create("o", "jvm", new Dictionary<string, string>
+        {
+            ["README.md"] = "# jvm\n",
+            ["build/release.sh"] = "echo release\n",
+        });
+        var workspace = new RepositoryWorkspace(
+            Options.Create(new GitHubOptions
+            {
+                CloneBaseUrl = repos.BaseUrl,
+                WorkspacesDirectory = Path.Combine(_root, "ws-jvm-outputs"),
+            }),
+            NullLogger<RepositoryWorkspace>.Instance);
+
+        var runId = Guid.CreateVersion7();
+        var prepared = await workspace.PrepareAsync(runId, "o", "jvm", Ct);
+
+        await using var tar = new MemoryStream();
+        await WriteTarAsync(tar,
+        [
+            ("workspace/README.md", "# jvm\n"),
+            ("workspace/build/release.sh", "echo release v2\n"),
+            ("workspace/build/new-step.sh", "echo nuevo\n"),
+            ("workspace/target/classes/demo/Calc.class", "class"),
+            ("workspace/svc/target/surefire-reports/TEST-x.xml", "<testsuite/>"),
+            ("workspace/svc/build/libs/app.jar", "jar"),
+            ("workspace/svc/.gradle/8.14/checksums/checksums.lock", "lock"),
+            ("workspace/svc/src/main/java/demo/Calc.java", "class Calc {}\n"),
+            ("workspace/docs/build", "un archivo llamado build\n"),
+        ], Ct);
+        tar.Position = 0;
+
+        var diff = await workspace.ComputeDiffAsync(runId, tar, prepared.BaseSha, Ct);
+
+        Assert.Equal(
+            ["build/new-step.sh", "build/release.sh", "docs/build", "svc/src/main/java/demo/Calc.java"],
+            diff.ChangedFiles.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ComputeDiffAsync_rejects_path_traversal_in_sandbox_tar()
     {
         var workspacesDir = Path.Combine(_root, "ws-traversal-test");

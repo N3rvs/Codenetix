@@ -21,6 +21,7 @@ namespace CodeNetix.Host.Tests;
 /// través del proxy <c>CONNECT</c> real con el perfil <c>node</c>.</item>
 /// </list>
 /// </summary>
+[Collection(nameof(SandboxGatewayRelayCollection))]
 public sealed class NodeProfileSandboxTests(SandboxDockerFixture fixture) : IAsyncLifetime, IClassFixture<SandboxDockerFixture>
 {
     private const string TestLabel = "codenetix.test";
@@ -260,68 +261,8 @@ public sealed class NodeProfileSandboxTests(SandboxDockerFixture fixture) : IAsy
         return (new SandboxManager(Docker, workspace, Options.Create(options), NullLoggerFactory.Instance, gateway), runId);
     }
 
-    /// <summary>Como en <see cref="SandboxSecurityFireTests"/>: en Docker Desktop un contenedor relevo hace de <c>gateway</c>.</summary>
-    private async Task<string?> StartGatewayRelayIfNeededAsync(int targetPort, CancellationToken cancellationToken)
-    {
-        if (OperatingSystem.IsLinux())
-        {
-            return null;
-        }
-
-        var relayName = "codenetix-test-gw-" + _marker;
-        var portText = targetPort.ToString(CultureInfo.InvariantCulture);
-        var script =
-            $"const net=require('net'),fs=require('fs');" +
-            $"net.createServer(c=>{{const u=net.connect({portText},'host.docker.internal');" +
-            $"c.pipe(u);u.pipe(c);" +
-            $"c.on('error',()=>u.destroy());u.on('error',()=>c.destroy());}})" +
-            $".listen({portText},'0.0.0.0',()=>fs.writeFileSync('/tmp/relay-ready','1'));";
-
-        var body = new JsonObject
-        {
-            ["Image"] = SandboxDockerFixture.Image,
-            ["Cmd"] = new JsonArray("node", "-e", script),
-            ["User"] = SandboxManager.SandboxUser,
-            ["Labels"] = new JsonObject { [SandboxManager.ManagedLabel] = "true", [TestLabel] = _marker },
-            ["HostConfig"] = new JsonObject
-            {
-                ["ExtraHosts"] = new JsonArray("host.docker.internal:host-gateway"),
-                ["AutoRemove"] = false,
-            },
-        };
-
-        var relayId = await Docker.CreateContainerAsync(relayName, body, cancellationToken);
-        await Docker.StartContainerAsync(relayId, cancellationToken);
-        var stopwatch = Stopwatch.StartNew();
-        while (stopwatch.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            var execId = await Docker.CreateExecAsync(
-                relayId,
-                new JsonObject
-                {
-                    ["AttachStdout"] = false,
-                    ["AttachStderr"] = false,
-                    ["Tty"] = false,
-                    ["User"] = SandboxManager.SandboxUser,
-                    ["Cmd"] = new JsonArray("test", "-f", "/tmp/relay-ready"),
-                },
-                cancellationToken);
-            using (var response = await Docker.StartExecAsync(execId, cancellationToken))
-            {
-                _ = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            }
-
-            var (running, exitCode) = await Docker.InspectExecAsync(execId, cancellationToken);
-            if (!running && exitCode == 0)
-            {
-                return relayName;
-            }
-
-            await Task.Delay(100, cancellationToken);
-        }
-
-        throw new TimeoutException("El contenedor relevo no estuvo listo en 10 s.");
-    }
+    private Task<string?> StartGatewayRelayIfNeededAsync(int targetPort, CancellationToken cancellationToken) =>
+        SandboxGatewayRelay.StartIfNeededAsync(Docker, TestLabel, _marker, targetPort, cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
@@ -355,5 +296,78 @@ public sealed class NodeProfileSandboxTests(SandboxDockerFixture fixture) : IAsy
         {
             // Limpieza de mejor esfuerzo.
         }
+    }
+}
+
+/// <summary>
+/// Pruebas que levantan un relevo con el alias <c>gateway</c> en la red del Sandbox: van en serie entre sí para que dos
+/// relevos no compitan por el mismo alias.
+/// </summary>
+[CollectionDefinition(nameof(SandboxGatewayRelayCollection))]
+public sealed class SandboxGatewayRelayCollection;
+
+/// <summary>Como en <see cref="SandboxSecurityFireTests"/>: en Docker Desktop un contenedor relevo hace de <c>gateway</c>.</summary>
+internal static class SandboxGatewayRelay
+{
+    public static async Task<string?> StartIfNeededAsync(DockerClient docker, string testLabel, string marker, int targetPort, CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            return null;
+        }
+
+        var relayName = "codenetix-test-gw-" + marker;
+        var portText = targetPort.ToString(CultureInfo.InvariantCulture);
+        var script =
+            $"const net=require('net'),fs=require('fs');" +
+            $"net.createServer(c=>{{const u=net.connect({portText},'host.docker.internal');" +
+            $"c.pipe(u);u.pipe(c);" +
+            $"c.on('error',()=>u.destroy());u.on('error',()=>c.destroy());}})" +
+            $".listen({portText},'0.0.0.0',()=>fs.writeFileSync('/tmp/relay-ready','1'));";
+
+        var body = new JsonObject
+        {
+            ["Image"] = SandboxDockerFixture.Image,
+            ["Cmd"] = new JsonArray("node", "-e", script),
+            ["User"] = SandboxManager.SandboxUser,
+            ["Labels"] = new JsonObject { [SandboxManager.ManagedLabel] = "true", [testLabel] = marker },
+            ["HostConfig"] = new JsonObject
+            {
+                ["ExtraHosts"] = new JsonArray("host.docker.internal:host-gateway"),
+                ["AutoRemove"] = false,
+            },
+        };
+
+        var relayId = await docker.CreateContainerAsync(relayName, body, cancellationToken);
+        await docker.StartContainerAsync(relayId, cancellationToken);
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            var execId = await docker.CreateExecAsync(
+                relayId,
+                new JsonObject
+                {
+                    ["AttachStdout"] = false,
+                    ["AttachStderr"] = false,
+                    ["Tty"] = false,
+                    ["User"] = SandboxManager.SandboxUser,
+                    ["Cmd"] = new JsonArray("test", "-f", "/tmp/relay-ready"),
+                },
+                cancellationToken);
+            using (var response = await docker.StartExecAsync(execId, cancellationToken))
+            {
+                _ = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            }
+
+            var (running, exitCode) = await docker.InspectExecAsync(execId, cancellationToken);
+            if (!running && exitCode == 0)
+            {
+                return relayName;
+            }
+
+            await Task.Delay(100, cancellationToken);
+        }
+
+        throw new TimeoutException("El contenedor relevo no estuvo listo en 10 s.");
     }
 }

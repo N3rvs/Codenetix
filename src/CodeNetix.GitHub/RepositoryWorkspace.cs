@@ -415,6 +415,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
 
         bool? stripWorkspacePrefix = null;
         var clearedExisting = false;
+        var trackedDirectories = TrackedDirectoriesOf(trackedFiles);
         var entryCount = 0;
         long totalBytes = 0;
         var buffer = new byte[81920];
@@ -476,7 +477,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                     throw new RepositoryPreparationException("el archivo tar del Sandbox contiene una ruta no segura");
                 }
 
-                if (IsExcludedWorkspacePath(relative, entry.EntryType == TarEntryType.Directory, trackedFiles))
+                if (IsExcludedWorkspacePath(relative, entry.EntryType == TarEntryType.Directory, trackedFiles, trackedDirectories))
                 {
                     continue;
                 }
@@ -560,11 +561,29 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         return false;
     }
 
-    private static bool IsExcludedWorkspacePath(string relativePath, bool isDirectory, IReadOnlySet<string> trackedFiles)
+    /// <summary>Todas las carpetas (con <c>/</c> final) que contienen algún archivo versionado.</summary>
+    private static HashSet<string> TrackedDirectoriesOf(IReadOnlySet<string> trackedFiles)
+    {
+        var directories = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in trackedFiles)
+        {
+            for (var slash = file.IndexOf('/', StringComparison.Ordinal); slash > 0; slash = file.IndexOf('/', slash + 1))
+            {
+                directories.Add(file[..(slash + 1)]);
+            }
+        }
+
+        return directories;
+    }
+
+    private static bool IsExcludedWorkspacePath(string relativePath, bool isDirectory, IReadOnlySet<string> trackedFiles, IReadOnlySet<string> trackedDirectories)
     {
         var hasBuildArtifactSegment = false;
-        foreach (var segment in relativePath.Split('/'))
+        var segments = relativePath.Split('/');
+        var prefixLength = 0;
+        foreach (var segment in segments)
         {
+            prefixLength += segment.Length + 1;
             var normalized = segment.TrimEnd('.', ' ');
             if (string.Equals(normalized, ".git", StringComparison.OrdinalIgnoreCase))
             {
@@ -578,6 +597,17 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             {
                 hasBuildArtifactSegment = true;
             }
+
+            // Historia 9.3: salidas de Maven (target/) y Gradle (build/, .gradle/). Como "build" también es un nombre
+            // habitual de carpetas de código, solo cuenta como salida si esa carpeta no tiene nada versionado.
+            if ((string.Equals(segment, "target", StringComparison.Ordinal)
+                    || string.Equals(segment, "build", StringComparison.Ordinal)
+                    || string.Equals(segment, ".gradle", StringComparison.Ordinal))
+                && prefixLength <= relativePath.Length
+                && !trackedDirectories.Contains(relativePath[..prefixLength]))
+            {
+                hasBuildArtifactSegment = true;
+            }
         }
 
         if (!hasBuildArtifactSegment)
@@ -585,7 +615,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             return false;
         }
 
-        // Conservar archivos/directorios bajo bin/ u obj/ que ya estaban versionados en BaseSha.
+        // Conservar archivos/directorios bajo bin/, obj/, target/, build/… que ya estaban versionados en BaseSha.
         if (trackedFiles.Contains(relativePath))
         {
             return false;

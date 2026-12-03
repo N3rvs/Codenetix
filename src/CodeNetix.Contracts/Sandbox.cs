@@ -48,7 +48,7 @@ public interface ISandboxSession : IAsyncDisposable
 
     /// <summary>
     /// Exporta el árbol actual de <c>/workspace</c> como tar en <paramref name="destination"/>, sin
-    /// <c>node_modules</c> ni <c>.git</c> (lo empaqueta <c>tar</c> dentro del Sandbox y se trae con
+    /// <c>node_modules</c> (salvo los archivos que el repositorio versiona dentro) ni <c>.git</c> (lo empaqueta <c>tar</c> dentro del Sandbox y se trae con
     /// <c>GET /containers/{id}/archive</c>, AD-8). Lanza <see cref="SandboxUnavailableException"/>
     /// si el Sandbox está detenido o Docker falla.
     /// </summary>

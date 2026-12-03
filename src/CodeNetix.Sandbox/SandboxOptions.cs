@@ -75,6 +75,44 @@ public sealed class SandboxOptions
     public static readonly IReadOnlyList<string> NodeRegistryHosts =
         ["registry.npmjs.org:443", "registry.yarnpkg.com:443", "repo.yarnpkg.com:443"];
 
+    /// <summary>
+    /// PyPI: destinos del perfil <c>python</c> (historia 9.3). <c>pypi.org</c> sirve el índice y
+    /// <c>files.pythonhosted.org</c> los paquetes (lo usan pip, uv y poetry).
+    /// </summary>
+    public static readonly IReadOnlyList<string> PythonRegistryHosts =
+        ["pypi.org:443", "files.pythonhosted.org:443"];
+
+    /// <summary>
+    /// Destinos del perfil <c>java</c> (historia 9.3), comprobados con las redirecciones reales:
+    /// <list type="bullet">
+    /// <item><c>repo.maven.apache.org</c> y <c>repo1.maven.org</c>: Maven Central (Maven y Gradle);</item>
+    /// <item><c>plugins.gradle.org</c>: portal de plugins de Gradle, que redirige (303) los artefactos a
+    /// <c>plugins-artifacts.gradle.org</c>;</item>
+    /// <item><c>services.gradle.org</c> y <c>downloads.gradle.org</c>: distribuciones de Gradle para el wrapper.</item>
+    /// </list>
+    /// GitHub no está aquí: ver <see cref="GradleWrapperDownloadHosts"/>.
+    /// </summary>
+    public static readonly IReadOnlyList<string> JavaRegistryHosts =
+    [
+        "repo.maven.apache.org:443",
+        "repo1.maven.org:443",
+        "plugins.gradle.org:443",
+        "plugins-artifacts.gradle.org:443",
+        "services.gradle.org:443",
+        "downloads.gradle.org:443",
+    ];
+
+    /// <summary>
+    /// Destinos extra para descargar la distribución del Gradle Wrapper (historia 9.3):
+    /// <c>services.gradle.org/distributions/…</c> redirige (307) a <c>github.com/gradle/gradle-distributions/releases/…</c>
+    /// y GitHub (302) a <c>release-assets.githubusercontent.com</c>. <c>github.com</c> también sirve para <c>git push</c>
+    /// con un token cualquiera (canal de exfiltración), así que nunca forman parte del perfil: solo se abren para la
+    /// Ejecución cuyo commit base trae <c>gradle/wrapper/gradle-wrapper.properties</c>, y solo mientras CodeNetix ejecuta
+    /// la instalación, compilación y pruebas del perfil (nunca durante la sesión del agente que programa).
+    /// </summary>
+    public static readonly IReadOnlyList<string> GradleWrapperDownloadHosts =
+        ["github.com:443", "release-assets.githubusercontent.com:443"];
+
     /// <summary><c>CODENETIX__Sandbox__Cpus</c>: CPUs del contenedor (por defecto 2).</summary>
     public double Cpus { get; set; } = DefaultCpus;
 

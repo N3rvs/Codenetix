@@ -5,3 +5,6 @@ _bmad/** linguist-vendored
 _bmad-output/** linguist-documentation
 panel/src/api/generated.ts linguist-generated
 panel/openapi/** linguist-generated
+
+# Scripts que se copian a imágenes Linux: siempre con LF.
+*.sh text eol=lf

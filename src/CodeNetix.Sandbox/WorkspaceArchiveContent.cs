@@ -47,6 +47,7 @@ internal sealed class WorkspaceArchiveContent : HttpContent
     {
         _source.Position = 0;
         _manifest = new WorkspaceManifest();
+        _gradleWrapperDirectories.Clear();
         var reader = new TarReader(_source, leaveOpen: true);
         await using (reader.ConfigureAwait(false))
         {
@@ -95,13 +96,29 @@ internal sealed class WorkspaceArchiveContent : HttpContent
     /// </summary>
     public string BaseDigest => _manifest.ComputeDigest();
 
+    /// <summary>
+    /// Lo que el Sandbox necesita saber del árbol del <c>BaseSha</c> (historia 9.3), calculado durante la misma
+    /// serialización: los archivos versionados bajo <c>node_modules</c> (el tar sale de <c>git archive</c>, es decir, son
+    /// los que devolvería <c>git ls-files</c>) con su huella, y las carpetas con Gradle Wrapper.
+    /// </summary>
+    public WorkspaceBaseFacts BaseFacts => new(
+        _manifest.ComputeNodeModulesDigest(),
+        [.. _manifest.NodeModulesPaths],
+        _gradleWrapperDirectories.ToHashSet(StringComparer.Ordinal));
+
+    /// <summary>Archivo que delata un Gradle Wrapper versionado.</summary>
+    internal const string GradleWrapperProperties = "gradle/wrapper/gradle-wrapper.properties";
+
+    private readonly List<string> _gradleWrapperDirectories = [];
+
     /// <summary>Anota en <paramref name="manifest"/> un archivo regular (su SHA-256) o un enlace simbólico escrito.</summary>
-    private static async Task RecordAsync(WorkspaceManifest manifest, string[] segments, TarEntry entry, PaxTarEntry copy, CancellationToken cancellationToken)
+    private async Task RecordAsync(WorkspaceManifest manifest, string[] segments, TarEntry entry, PaxTarEntry copy, CancellationToken cancellationToken)
     {
         var path = string.Join('/', segments);
-        if (WorkspaceManifest.IsExcluded(path))
+        if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile
+            && (path == GradleWrapperProperties || path.EndsWith("/" + GradleWrapperProperties, StringComparison.Ordinal)))
         {
-            return;
+            _gradleWrapperDirectories.Add(path.Length == GradleWrapperProperties.Length ? "." : path[..^(GradleWrapperProperties.Length + 1)]);
         }
 
         switch (entry.EntryType)
@@ -197,5 +214,29 @@ internal sealed class WorkspaceArchiveContent : HttpContent
         entry.UserName = "sandbox";
         entry.GroupName = "sandbox";
         return entry;
+    }
+}
+
+/// <summary>Datos del árbol del <c>BaseSha</c> que usa el Sandbox (historia 9.3).</summary>
+/// <param name="NodeModulesDigest">Huella de lo versionado bajo <c>node_modules</c> (<see cref="WorkspaceManifest.ComputeNodeModulesDigest"/>).</param>
+/// <param name="NodeModulesPaths">Rutas relativas versionadas bajo <c>node_modules</c> (vacío en casi todos los repos).</param>
+/// <param name="GradleWrapperDirectories">Carpetas (<c>.</c> para la raíz) con <c>gradle/wrapper/gradle-wrapper.properties</c>.</param>
+internal sealed record WorkspaceBaseFacts(
+    string NodeModulesDigest,
+    IReadOnlyList<string> NodeModulesPaths,
+    IReadOnlySet<string> GradleWrapperDirectories)
+{
+    public static readonly WorkspaceBaseFacts Empty = new(new WorkspaceManifest().ComputeNodeModulesDigest(), [], new HashSet<string>());
+
+    /// <summary>¿Trae el commit base un Gradle Wrapper en <paramref name="workdir"/> (relativo, <c>.</c> para la raíz)?</summary>
+    public bool HasGradleWrapperIn(string workdir)
+    {
+        var normalized = string.IsNullOrEmpty(workdir) ? "." : workdir.Trim('/');
+        if (normalized.StartsWith("./", StringComparison.Ordinal))
+        {
+            normalized = normalized[2..];
+        }
+
+        return GradleWrapperDirectories.Contains(normalized.Length == 0 ? "." : normalized);
     }
 }

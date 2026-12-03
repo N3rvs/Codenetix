@@ -51,7 +51,8 @@ internal sealed partial class SandboxSession : ISandboxSession
         CancellationToken runToken,
         ISandboxGateway? gateway = null,
         string apiKey = "",
-        string baseDigest = "")
+        string baseDigest = "",
+        WorkspaceBaseFacts? baseFacts = null)
     {
         _docker = docker;
         _gateway = gateway;
@@ -62,6 +63,7 @@ internal sealed partial class SandboxSession : ISandboxSession
         VolumeName = volumeName;
         ApiKey = apiKey;
         BaseDigest = baseDigest;
+        BaseFacts = baseFacts ?? WorkspaceBaseFacts.Empty;
 
         // Vida máxima: al vencer, la sesión detiene el contenedor (los comandos en curso terminan).
         _lifetime = new CancellationTokenSource(maxLifetime);
@@ -88,6 +90,12 @@ internal sealed partial class SandboxSession : ISandboxSession
     /// <summary>Huella (<see cref="WorkspaceManifest"/>) del árbol del <c>BaseSha</c> subido a <c>/workspace</c>.</summary>
     internal string BaseDigest { get; }
 
+    /// <summary>
+    /// Datos del árbol del <c>BaseSha</c> (historia 9.3): lo versionado bajo <c>node_modules</c> (con su huella) y las
+    /// carpetas con Gradle Wrapper.
+    /// </summary>
+    internal WorkspaceBaseFacts BaseFacts { get; }
+
     /// <summary>Tiempo máximo del cálculo de la huella de <c>/workspace</c>.</summary>
     internal static readonly TimeSpan ManifestTimeout = TimeSpan.FromMinutes(5);
 
@@ -108,7 +116,99 @@ internal sealed partial class SandboxSession : ISandboxSession
             throw new SandboxUnavailableException($"no se ha podido inspeccionar /workspace ({detail})");
         }
 
-        return !string.Equals(digest, BaseDigest, StringComparison.Ordinal);
+        if (!string.Equals(digest, BaseDigest, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return BaseFacts.NodeModulesPaths.Count > 0
+            && !string.Equals(await NodeModulesDigestAsync(cancellationToken).ConfigureAwait(false), BaseFacts.NodeModulesDigest, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Huella actual de las rutas versionadas bajo <c>node_modules</c> (historia 9.3), calculada solo sobre esas rutas en
+    /// grupos que caben como argumentos; lo que instale npm alrededor no cuenta.
+    /// </summary>
+    private async Task<string> NodeModulesDigestAsync(CancellationToken cancellationToken)
+    {
+        var outputs = new List<byte[]>();
+        foreach (var chunk in WorkspaceManifest.Chunk([.. BaseFacts.NodeModulesPaths.Select(p => "./" + p)]))
+        {
+            var result = await ExecAsync(
+                new SandboxCommand("sh", ["-c", WorkspaceManifest.NodeModulesRecordsScript, "sh", .. chunk])
+                {
+                    WorkingDirectory = SandboxManager.WorkspacePath,
+                    Timeout = ManifestTimeout,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (result.TimedOut || result.ExitCode != 0 || result.Truncated)
+            {
+                var detail = result.TimedOut ? "timeout" : $"código {result.ExitCode.ToString(CultureInfo.InvariantCulture)}";
+                throw new SandboxUnavailableException($"no se ha podido inspeccionar node_modules versionado ({detail})");
+            }
+
+            outputs.Add(System.Text.Encoding.UTF8.GetBytes(result.StdOut));
+        }
+
+        return WorkspaceManifest.DigestOfRecordsOutput(outputs);
+    }
+
+    /// <summary>
+    /// Historia 9.3: guarda en <c>/tmp</c> una copia de las rutas que el repositorio versiona bajo <c>node_modules</c>
+    /// (tal como están ahora) antes de la instalación del perfil, porque <c>npm ci</c> vacía <c>node_modules</c> entero
+    /// y borraría, p. ej., un <c>.keep</c> versionado. Devuelve la ruta de la copia, o <c>null</c> si no hay nada que guardar.
+    /// </summary>
+    internal async Task<string?> SnapshotTrackedNodeModulesAsync(CancellationToken cancellationToken)
+    {
+        if (BaseFacts.NodeModulesPaths.Count == 0)
+        {
+            return null;
+        }
+
+        var snapshot = $"/tmp/.codenetix-node-modules-{Guid.NewGuid():N}.tar";
+        foreach (var chunk in WorkspaceManifest.Chunk([.. BaseFacts.NodeModulesPaths.Select(p => "./" + p)]))
+        {
+            var append = await ExecAsync(
+                new SandboxCommand("sh", [
+                    "-c",
+                    "f=$1; shift; for p; do if [ -e \"$p\" ] || [ -L \"$p\" ]; then printf '%s\\0' \"$p\"; fi; done | tar -rf \"$f\" --no-recursion --null -T -",
+                    "sh",
+                    snapshot,
+                    .. chunk,
+                ])
+                {
+                    WorkingDirectory = SandboxManager.WorkspacePath,
+                    Timeout = ManifestTimeout,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (append.TimedOut || append.ExitCode != 0)
+            {
+                var detail = append.TimedOut ? "timeout" : $"código {append.ExitCode.ToString(CultureInfo.InvariantCulture)}: {append.StdErr.Trim()}";
+                throw new SandboxUnavailableException($"no se ha podido guardar node_modules versionado ({detail})");
+            }
+        }
+
+        return snapshot;
+    }
+
+    /// <summary>
+    /// Restaura la copia de <see cref="SnapshotTrackedNodeModulesAsync"/> tras la instalación del perfil (la instalación
+    /// no puede cambiar ni borrar lo versionado bajo <c>node_modules</c>) y la borra.
+    /// </summary>
+    internal async Task RestoreTrackedNodeModulesAsync(string snapshot, CancellationToken cancellationToken)
+    {
+        var restore = await ExecAsync(
+            new SandboxCommand("sh", ["-c", "tar -xpf \"$1\" --overwrite; rc=$?; rm -f \"$1\"; exit $rc", "sh", snapshot])
+            {
+                WorkingDirectory = SandboxManager.WorkspacePath,
+                Timeout = ManifestTimeout,
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (restore.TimedOut || restore.ExitCode != 0)
+        {
+            var detail = restore.TimedOut ? "timeout" : $"código {restore.ExitCode.ToString(CultureInfo.InvariantCulture)}: {restore.StdErr.Trim()}";
+            throw new SandboxUnavailableException($"no se ha podido restaurar node_modules versionado ({detail})");
+        }
     }
 
     public async Task ExportWorkspaceAsync(Stream destination, CancellationToken cancellationToken)
@@ -147,6 +247,30 @@ internal sealed partial class SandboxSession : ISandboxSession
             {
                 var detail = pack.TimedOut ? "timeout" : $"código {pack.ExitCode.ToString(CultureInfo.InvariantCulture)}: {pack.StdErr.Trim()}";
                 throw new SandboxUnavailableException($"no se ha podido empaquetar /workspace ({detail})");
+            }
+
+            // Historia 9.3: node_modules sigue fuera del tar, salvo las rutas exactas que el repositorio versiona (las
+            // que ya no existan se saltan: así un borrado real llega a la PR como borrado).
+            foreach (var chunk in WorkspaceManifest.Chunk([.. BaseFacts.NodeModulesPaths.Select(p => "workspace/" + p)]))
+            {
+                var append = await ExecAsync(
+                    new SandboxCommand("sh", [
+                        "-c",
+                        "f=$1; shift; for p; do if [ -e \"$p\" ] || [ -L \"$p\" ]; then printf '%s\\0' \"$p\"; fi; done | tar -C / -rf \"$f\" --no-recursion --null -T -",
+                        "sh",
+                        exportPath,
+                        .. chunk,
+                    ])
+                    {
+                        WorkingDirectory = "/",
+                        Timeout = ExportTimeout,
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (append.TimedOut || append.ExitCode != 0)
+                {
+                    var detail = append.TimedOut ? "timeout" : $"código {append.ExitCode.ToString(CultureInfo.InvariantCulture)}: {append.StdErr.Trim()}";
+                    throw new SandboxUnavailableException($"no se ha podido añadir node_modules versionado al tar de /workspace ({detail})");
+                }
             }
 
             var outerPath = Path.Combine(Path.GetTempPath(), $"codenetix-export-{Guid.NewGuid():N}.tar");
