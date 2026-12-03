@@ -8,6 +8,60 @@ export interface CancelRunResponse {
   cancellationRequested: boolean
 }
 
+export interface CiFailureInfo {
+  id: string
+  repository: string
+  workflowId: number
+  workflow: string
+  workflowRunId: number
+  runNumber: number
+  branch: string
+  headSha: string
+  event: string
+  conclusion: string
+  runUrl: string
+  failedAt: string
+  detectedAt: string
+  outcome: CiFailureOutcome
+  detail: string | null
+  eventId: string | null
+  runId: string | null
+}
+
+export type CiFailureOutcome = "RunLaunched" | "Duplicate" | "AlreadyFixed" | "DailyLimit" | "SelfCaused"
+
+export interface CiPermissionWarningResponse {
+  mode: string
+  message: string
+  settingsUrl: string | null
+  manageUrl: string | null
+}
+
+export type CiRepositoryStatus = "Pending" | "Ok" | "MissingPermission" | "Unavailable"
+
+export interface CiWatchedRepository {
+  fullName: string
+  watchedSince: string
+  status: CiRepositoryStatus
+  branch: string | null
+  message: string | null
+  lastCheckedAt: string | null
+}
+
+export interface CiWatchOverviewResponse {
+  watchedRepositories: CiWatchedRepository[]
+  failures: CiFailureInfo[]
+  permissionWarning: null | CiPermissionWarningResponse
+}
+
+export interface CommitCheck {
+  name: string
+  state: CommitChecksState
+  url: string | null
+}
+
+export type CommitChecksState = "Pending" | "Success" | "Failure" | "None" | "Unavailable"
+
 export type ConfigSource = "file" | "defaults"
 
 export interface CreateGitHubAppManifestRequest {
@@ -61,6 +115,8 @@ export interface GitHubInstallationResponse {
   allRepositories: boolean
   suspended: boolean
   manageUrl: string
+  actionsRead?: boolean
+  checksRead?: boolean
 }
 
 export interface GitHubIssueResponse {
@@ -126,6 +182,21 @@ export interface ReviewFinding {
 
 export type RiskClass = "Minor" | "NeedsAttention"
 
+export interface RunChecksResponse {
+  state: CommitChecksState
+  total: number
+  succeeded: number
+  failed: number
+  pending: number
+  commitSha: string
+  checksUrl: string
+  checks: CommitCheck[]
+  missingPermission: boolean
+  reason: string | null
+  permissionAdvice: string | null
+  appSettingsUrl: string | null
+}
+
 export interface RunCostSummary {
   estimatedCostUsd: number | null
   isEstimable: boolean
@@ -159,6 +230,8 @@ export type RunEvent =
   | RunEventSentryContextAttached
   | RunEventSentryContextUnavailable
   | RunEventProjectProfileResolved
+  | RunEventCiFailureContextAttached
+  | RunEventCiFailureContextUnavailable
 
 export interface RunEventAnalysisRejected {
   type: "AnalysisRejected"
@@ -175,6 +248,29 @@ export interface RunEventAnalystOutputRejected {
   type: "AnalystOutputRejected"
   attempt: number
   error: string
+  seq: number
+  runId: string
+  stageId?: string | null
+  at: string
+}
+
+export interface RunEventCiFailureContextAttached {
+  type: "CiFailureContextAttached"
+  workflowRunId: number
+  workflow: string
+  jobs: number
+  characters: number
+  truncated: boolean
+  seq: number
+  runId: string
+  stageId?: string | null
+  at: string
+}
+
+export interface RunEventCiFailureContextUnavailable {
+  type: "CiFailureContextUnavailable"
+  workflowRunId: number | null
+  reason: string
   seq: number
   runId: string
   stageId?: string | null
@@ -477,6 +573,15 @@ export interface SecretsSettingsResponse {
   secrets: SecretSettingResponse[]
   notice: string | null
   checks: SecretCheckResponse[]
+}
+
+export interface SetCiWatchedRepositoryRequest {
+  watched: boolean
+}
+
+export interface SetCiWatchedRepositoryResponse {
+  fullName: string
+  watched: boolean
 }
 
 export interface Spec {

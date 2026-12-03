@@ -72,7 +72,8 @@ internal sealed partial class RunOrchestrator(
     RunCancellationRegistry cancellationRegistry,
     IOptions<InstanceLimits> limits,
     ILogger<RunOrchestrator> logger,
-    ISentryContextProvider? sentryContexts = null) : IRunOrchestrator
+    ISentryContextProvider? sentryContexts = null,
+    ICiFailureContextProvider? ciFailureContexts = null) : IRunOrchestrator
 {
     public const string IssueUnreadablePrefix = "no se pudo leer la issue: ";
 
@@ -119,6 +120,7 @@ internal sealed partial class RunOrchestrator(
 
         ISandboxSession? sandbox = null;
         ProjectProfile? profile = null;
+        CiWorkSource? ciSource = null;
         PipelineRun? cancelledRun = null;
         PipelineRun? failedBudgetRun = null;
         var userCancelled = false;
@@ -158,7 +160,7 @@ internal sealed partial class RunOrchestrator(
 
             if (run.State == RunState.Analyzing)
             {
-                await AnalyzeAsync(context, run, runToken).ConfigureAwait(false);
+                ciSource = await AnalyzeAsync(context, run, runToken).ConfigureAwait(false);
                 if (!run.State.IsTerminal())
                 {
                     ThrowIfCancelledOrBudgetExhausted(cancelHandle, runToken);
@@ -174,7 +176,7 @@ internal sealed partial class RunOrchestrator(
 
             if (run.State == RunState.Coding)
             {
-                await CodeAsync(context, run, sandbox, profile, runToken, stoppingToken).ConfigureAwait(false);
+                await CodeAsync(context, run, sandbox, profile, ciSource, runToken, stoppingToken).ConfigureAwait(false);
             }
 
             completed = true;
@@ -295,7 +297,7 @@ internal sealed partial class RunOrchestrator(
     /// <summary>AD-16 paso 1: clonar, fijar el <c>BaseSha</c>, validar <c>codenetix.yml</c> y congelar la configuración.</summary>
     private async Task PrepareRepositoryAsync(PipelineDbContext context, PipelineRun run, CancellationToken cancellationToken)
     {
-        if (!GitHubObjectKey.TryParse(run.ObjectKey, out var owner, out var repo, out _))
+        if (!WorkObjectKey.TryGetRepository(run.ObjectKey, out var owner, out var repo))
         {
             await FailAsync(context, run, FailureReason.StageError, $"objeto no admitido: {run.ObjectKey}", cancellationToken).ConfigureAwait(false);
             return;
@@ -449,32 +451,59 @@ internal sealed partial class RunOrchestrator(
     private partial void LogSandboxReleasedNotRecorded(string shortId, string reason);
 
     /// <summary>
-    /// AD-16 paso 3: leer la issue, listar el árbol y pedir la Spec al Analista. Solo con una Spec válida la Ejecución
+    /// AD-16 paso 3: leer la issue (o el fallo de CI), listar el árbol y pedir la Spec al Analista. Solo con una Spec válida la Ejecución
     /// sigue en <c>Analyzing</c> al volver; en cualquier otro caso queda en <c>Failed</c>.
     /// </summary>
-    private async Task AnalyzeAsync(PipelineDbContext context, PipelineRun run, CancellationToken cancellationToken)
+    private async Task<CiWorkSource?> AnalyzeAsync(PipelineDbContext context, PipelineRun run, CancellationToken cancellationToken)
     {
-        if (!GitHubObjectKey.TryParse(run.ObjectKey, out var owner, out var repo, out var number))
+        var isIssue = GitHubObjectKey.TryParse(run.ObjectKey, out var owner, out var repo, out var number);
+        var isCi = !isIssue && CiObjectKey.TryParse(run.ObjectKey, out owner, out repo, out _);
+        if (!isIssue && !isCi)
         {
             await FailAsync(context, run, FailureReason.StageError, $"objeto no admitido: {run.ObjectKey}", cancellationToken).ConfigureAwait(false);
-            return;
+            return null;
         }
 
         if (run.GetEffectiveConfig() is not { } config)
         {
             await FailAsync(context, run, FailureReason.StageError, "la Ejecución no tiene configuración efectiva", cancellationToken).ConfigureAwait(false);
-            return;
+            return null;
         }
 
-        GitHubIssue issue;
-        try
+        UntrustedText workTitle;
+        UntrustedText workBody;
+        UntrustedText? ciLog = null;
+        CiWorkSource? ciSource = null;
+
+        if (isIssue)
         {
-            issue = await issues.GetAsync(owner, repo, number, cancellationToken).ConfigureAwait(false);
+            GitHubIssue issue;
+            try
+            {
+                issue = await issues.GetAsync(owner, repo, number, cancellationToken).ConfigureAwait(false);
+            }
+            catch (GitHubUnavailableException ex)
+            {
+                await FailAsync(context, run, FailureReason.StageError, Truncate(IssueUnreadablePrefix + ex.Message), cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
+            workTitle = issue.Title;
+            workBody = issue.Body;
         }
-        catch (GitHubUnavailableException ex)
+        else
         {
-            await FailAsync(context, run, FailureReason.StageError, Truncate(IssueUnreadablePrefix + ex.Message), cancellationToken).ConfigureAwait(false);
-            return;
+            var ciContext = await GetCiFailureContextAsync(context, run, cancellationToken).ConfigureAwait(false);
+            if (ciContext.Title is null || ciContext.Summary is null)
+            {
+                await FailAsync(context, run, FailureReason.StageError, Truncate("no se pudo leer el fallo de CI: " + (ciContext.Reason ?? "sin datos del Evento")), cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
+            workTitle = ciContext.Title;
+            workBody = ciContext.Summary;
+            ciLog = ciContext.Log;
+            ciSource = new CiWorkSource(workTitle, workBody, ciContext.Failure);
         }
 
         IReadOnlyList<string> files;
@@ -485,17 +514,17 @@ internal sealed partial class RunOrchestrator(
         catch (RepositoryPreparationException ex)
         {
             await FailAsync(context, run, FailureReason.StageError, Truncate("no se pudo listar el repositorio: " + ex.Message), cancellationToken).ConfigureAwait(false);
-            return;
+            return null;
         }
 
         var (limited, truncated) = AnalysisInput.LimitFiles(files);
-        var sentryContext = await GetSentryContextAsync(context, run, cancellationToken).ConfigureAwait(false);
-        var input = new AnalysisInput(run.Id, issue.Title, issue.Body, limited, truncated, config, sentryContext);
+        var sentryContext = isIssue ? await GetSentryContextAsync(context, run, cancellationToken).ConfigureAwait(false) : null;
+        var input = new AnalysisInput(run.Id, workTitle, workBody, limited, truncated, config, sentryContext, CiFailure: isCi, CiFailureLog: ciLog);
         var result = await analyst.AnalyzeAsync(input, cancellationToken).ConfigureAwait(false);
         if (result is AnalysisResult.BudgetExhausted exhausted)
         {
             await FailAsync(context, run, FailureReason.BudgetExceeded, Truncate(exhausted.Detail), CancellationToken.None).ConfigureAwait(false);
-            return;
+            return null;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -514,24 +543,27 @@ internal sealed partial class RunOrchestrator(
                 });
                 await log.AddAsync(context, run.Id, new SpecGenerated(ok.Attempts, ok.Model), cancellationToken).ConfigureAwait(false);
                 await log.SaveAndPublishAsync(context, cancellationToken).ConfigureAwait(false);
-                break;
+                return ciSource;
 
             case AnalysisResult.NotAutomatable rejected:
                 // AnalysisRejected y Failed(NotAutomatable) en el mismo SaveChanges; nunca StartCoding ni run_specs.
                 await log.AddAsync(context, run.Id, new AnalysisRejected(rejected.Category, rejected.Attempts, rejected.Model), cancellationToken).ConfigureAwait(false);
                 await FailAsync(context, run, FailureReason.NotAutomatable, Truncate($"{rejected.Category.ToWireName()}: {rejected.Explanation}"), cancellationToken).ConfigureAwait(false);
 
-                // Solo tras el commit: el aviso en la issue (AD-8). Su resultado no cambia el Estado terminal.
-                await NotifyNotAutomatableAsync(run, owner, repo, number, rejected).ConfigureAwait(false);
-                break;
+                // Solo tras el commit: el aviso en la issue (AD-8), si el origen es una issue de GitHub.
+                if (isIssue)
+                {
+                    await NotifyNotAutomatableAsync(run, owner, repo, number, rejected).ConfigureAwait(false);
+                }
+                return null;
 
             case AnalysisResult.SchemaInvalid invalid:
                 await FailAsync(context, run, FailureReason.SchemaInvalid, Truncate(invalid.LastError), cancellationToken).ConfigureAwait(false);
-                break;
+                return null;
 
             case AnalysisResult.ProviderError provider:
                 await FailAsync(context, run, FailureReason.StageError, Truncate(ProviderErrorPrefix + provider.Detail), cancellationToken).ConfigureAwait(false);
-                break;
+                return null;
 
             default:
                 throw new InvalidOperationException($"Resultado del Analista desconocido: {result.GetType().Name}.");
@@ -590,6 +622,54 @@ internal sealed partial class RunOrchestrator(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Ejecución {ShortId}: fallo inesperado al obtener el contexto de Sentry; el análisis sigue sin él.")]
     private partial void LogSentryContextFailed(Exception exception, string shortId);
+
+    private async Task<CiFailureContext> GetCiFailureContextAsync(PipelineDbContext context, PipelineRun run, CancellationToken cancellationToken)
+    {
+        if (ciFailureContexts is null)
+        {
+            return new CiFailureContext(CiFailureContextStatus.Unavailable, Reason: "proveedor de contexto de CI no registrado");
+        }
+
+        CiFailureContext result;
+        try
+        {
+            result = await ciFailureContexts.GetForEventAsync(run.EventId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogCiContextFailed(ex, RunShortId.Of(run.Id));
+            result = new CiFailureContext(CiFailureContextStatus.Unavailable, Reason: "fallo inesperado al obtener el registro de CI");
+        }
+
+        switch (result.Status)
+        {
+            case CiFailureContextStatus.Attached when result.Log is not null && result.Failure is { } f:
+                await log.AddAsync(
+                    context,
+                    run.Id,
+                    new CiFailureContextAttached(f.WorkflowRunId, f.Workflow, result.Jobs, result.Characters, result.Truncated),
+                    cancellationToken).ConfigureAwait(false);
+                await log.SaveAndPublishAsync(context, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case CiFailureContextStatus.Attached:
+            case CiFailureContextStatus.Unavailable:
+                await log.AddAsync(
+                    context,
+                    run.Id,
+                    new CiFailureContextUnavailable(result.Failure?.WorkflowRunId, Truncate(result.Reason ?? "sin registro de CI")),
+                    cancellationToken).ConfigureAwait(false);
+                await log.SaveAndPublishAsync(context, cancellationToken).ConfigureAwait(false);
+                break;
+        }
+
+        return result;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Ejecución {ShortId}: fallo inesperado al obtener el registro de CI; el análisis sigue con el resumen.")]
+    private partial void LogCiContextFailed(Exception exception, string shortId);
+
+    private sealed record CiWorkSource(UntrustedText Title, UntrustedText Body, CiFailureInfo? Failure);
 
     /// <summary>
     /// Publica el comentario de rechazo (idempotente por (<c>runId</c>, <c>NotAutomatable</c>)) y registra
@@ -712,6 +792,7 @@ internal sealed partial class RunOrchestrator(
         PipelineRun run,
         ISandboxSession? sandbox,
         ProjectProfile? profile,
+        CiWorkSource? ciSource,
         CancellationToken cancellationToken,
         CancellationToken stoppingToken)
     {
@@ -721,7 +802,9 @@ internal sealed partial class RunOrchestrator(
             return;
         }
 
-        if (!GitHubObjectKey.TryParse(run.ObjectKey, out var owner, out var repo, out var number))
+        var isIssue = GitHubObjectKey.TryParse(run.ObjectKey, out var owner, out var repo, out var number);
+        var isCi = !isIssue && CiObjectKey.TryParse(run.ObjectKey, out owner, out repo, out _);
+        if (!isIssue && !isCi)
         {
             await FailAsync(context, run, FailureReason.StageError, $"objeto no admitido: {run.ObjectKey}", cancellationToken).ConfigureAwait(false);
             return;
@@ -733,15 +816,45 @@ internal sealed partial class RunOrchestrator(
             return;
         }
 
-        GitHubIssue issue;
-        try
+        UntrustedText workTitle;
+        UntrustedText workBody;
+        CiFailureInfo? ciFailure = null;
+        if (isIssue)
         {
-            issue = await issues.GetAsync(owner, repo, number, cancellationToken).ConfigureAwait(false);
+            GitHubIssue issue;
+            try
+            {
+                issue = await issues.GetAsync(owner, repo, number, cancellationToken).ConfigureAwait(false);
+            }
+            catch (GitHubUnavailableException ex)
+            {
+                await FailAsync(context, run, FailureReason.StageError, Truncate(IssueUnreadablePrefix + ex.Message), cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            workTitle = issue.Title;
+            workBody = issue.Body;
         }
-        catch (GitHubUnavailableException ex)
+        else
         {
-            await FailAsync(context, run, FailureReason.StageError, Truncate(IssueUnreadablePrefix + ex.Message), cancellationToken).ConfigureAwait(false);
-            return;
+            if (ciSource is null && ciFailureContexts is not null)
+            {
+                var fallbackContext = await ciFailureContexts.GetForEventAsync(run.EventId, cancellationToken).ConfigureAwait(false);
+                if (fallbackContext.Title is not null && fallbackContext.Summary is not null)
+                {
+                    ciSource = new CiWorkSource(fallbackContext.Title, fallbackContext.Summary, fallbackContext.Failure);
+                }
+            }
+
+            if (ciSource is null)
+            {
+                await FailAsync(context, run, FailureReason.StageError, "no se encontraron los datos del fallo de CI para programar", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            workTitle = ciSource.Title;
+            workBody = ciSource.Body;
+            ciFailure = ciSource.Failure;
         }
 
         var specRecord = await context.Specs.SingleOrDefaultAsync(s => s.RunId == run.Id, cancellationToken).ConfigureAwait(false);
@@ -796,7 +909,7 @@ internal sealed partial class RunOrchestrator(
                 roundAttempts++;
                 var attemptNumber = run.CodingAttempts + 1;
                 var feedback = CombineFeedback(reviewFeedback, attemptFeedback);
-                var input = new CodingInput(run.Id, attemptNumber, issue.Title, issue.Body, spec, config, sandbox, feedback, profile);
+                var input = new CodingInput(run.Id, attemptNumber, workTitle, workBody, spec, config, sandbox, feedback, profile);
                 var result = await coder.RunAsync(input, cancellationToken).ConfigureAwait(false);
                 if (result is CodingResult.BudgetExhausted exhausted)
                 {
@@ -908,7 +1021,7 @@ internal sealed partial class RunOrchestrator(
             // 2. Unanimidad Approved → Deciding → clasificar riesgo (AD-9, FR-18), crear commit único, push y abrir PR (FR-17, AD-8).
             if (roundVerdicts.Count > 0 && roundVerdicts.All(v => v.Verdict.Decision == VerdictDecision.Approved))
             {
-                await PublishPullRequestAsync(context, run, owner, repo, number, spec, passedReport, config, roundDiff, roundVerdicts, round, profile, cancellationToken, stoppingToken).ConfigureAwait(false);
+                await PublishPullRequestAsync(context, run, owner, repo, number, spec, passedReport, config, roundDiff, roundVerdicts, round, profile, ciFailure, cancellationToken, stoppingToken).ConfigureAwait(false);
                 return;
             }
 
@@ -1291,6 +1404,7 @@ internal sealed partial class RunOrchestrator(
         IReadOnlyList<(ReviewerKind Reviewer, Verdict Verdict)> roundVerdicts,
         int round,
         ProjectProfile? profile,
+        CiFailureInfo? ciFailure,
         CancellationToken runToken,
         CancellationToken stoppingToken)
     {
@@ -1364,8 +1478,12 @@ internal sealed partial class RunOrchestrator(
             .ToArray();
 
         var runCost = await budgetLedger.GetRunCostAsync(run.Id, stoppingToken).ConfigureAwait(false);
-        var title = PullRequestBodyBuilder.BuildTitle(issueNumber, spec.Problem, log.Redactor, policyResult);
-        var commitMessage = PullRequestBodyBuilder.BuildCommitMessage(run.Id, issueNumber, spec.Problem, log.Redactor);
+        var title = ciFailure is not null
+            ? PullRequestBodyBuilder.BuildCiTitle(ciFailure, spec.Problem, log.Redactor, policyResult)
+            : PullRequestBodyBuilder.BuildTitle(issueNumber, spec.Problem, log.Redactor, policyResult);
+        var commitMessage = ciFailure is not null
+            ? PullRequestBodyBuilder.BuildCiCommitMessage(run.Id, ciFailure, spec.Problem, log.Redactor)
+            : PullRequestBodyBuilder.BuildCommitMessage(run.Id, issueNumber, spec.Problem, log.Redactor);
         var body = PullRequestBodyBuilder.BuildBody(
             run.Id,
             run.EventId,
@@ -1378,7 +1496,8 @@ internal sealed partial class RunOrchestrator(
             log.Redactor,
             policy: policyResult,
             cost: runCost,
-            profile: profile);
+            profile: profile,
+            ciFailure: ciFailure);
 
         var request = new PullRequestRequest(run.Id, owner, repo, run.BaseSha, title, body, commitMessage);
 

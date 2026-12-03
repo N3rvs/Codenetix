@@ -398,6 +398,9 @@ public sealed class OpenApiContractTests : IDisposable
             Stamp(new SentryContextUnavailable(null, "fallo inesperado al obtener el contexto de Sentry"), 25, null),
             Stamp(new ProjectProfileResolved(ProjectProfileKind.Node, ProjectProfileOrigin.Detected, ".", "npm ci", "npm run build --if-present", "npx --no vitest run", "$CODENETIX_RESULTS/vitest.xml", TestResultFormat.Junit, true), 26, null),
             Stamp(new ProjectProfileResolved(ProjectProfileKind.Custom, ProjectProfileOrigin.Config, "apps/web", null, null, "make test", null, null, false), 27, null),
+            Stamp(new CiFailureContextAttached(1001, "CI", 2, 18400, true), 28, null),
+            Stamp(new CiFailureContextUnavailable(1001, "a la credencial de GitHub le falta permiso de lectura de Actions en este repositorio"), 29, null),
+            Stamp(new CiFailureContextUnavailable(null, "sin registro de CI"), 30, null),
         };
 
         return list.GroupBy(e => e.GetType()).ToDictionary(g => g.Key, g => g.ToList());

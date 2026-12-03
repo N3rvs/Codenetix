@@ -86,6 +86,15 @@ internal static class InstanceOptionsValidator
     public const string InvalidSentryBaseUrl =
         "CODENETIX__Sentry__BaseUrl debe ser una URL http(s) absoluta sin credenciales, query ni fragmento (por defecto https://sentry.io).";
 
+    public const string InvalidCiWatchInterval =
+        "CODENETIX__CiWatch__IntervalSeconds debe ser un entero entre 60 y 86400 (por defecto 300).";
+
+    public const string InvalidCiWatchDailyLimit =
+        "CODENETIX__CiWatch__DailyLimitPerRepo debe ser un entero entre 1 y 1000 (por defecto 3).";
+
+    public const string InvalidCiWatchEvents =
+        "CODENETIX__CiWatch__Events debe contener al menos un nombre de evento válido de GitHub Actions (por defecto push,schedule,workflow_dispatch).";
+
     public static string InvalidSentryProjectRepository(string slug) =>
         $"CODENETIX__Sentry__Projects__{slug} debe ser un repositorio owner/repo.";
 
@@ -213,6 +222,7 @@ internal static class InstanceOptionsValidator
         ValidatePolling(options.Polling ?? new PollingInstanceOptions(), reasons);
         ValidateWebhook(options.GitHub ?? new GitHubInstanceOptions(), reasons);
         ValidateSentry(options.Sentry ?? new SentryInstanceOptions(), reasons);
+        ValidateCiWatch(options.CiWatch ?? new CiWatchInstanceOptions(), reasons);
 
         return reasons;
     }
@@ -317,6 +327,26 @@ internal static class InstanceOptionsValidator
         if (polling.IntervalSeconds is < PollingInstanceOptions.MinIntervalSeconds or > PollingInstanceOptions.MaxIntervalSeconds)
         {
             reasons.Add(InvalidPollingInterval);
+        }
+    }
+
+    private static void ValidateCiWatch(CiWatchInstanceOptions ciWatch, List<string> reasons)
+    {
+        if (ciWatch.IntervalSeconds is < CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.MinIntervalSeconds
+            or > CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.MaxIntervalSeconds)
+        {
+            reasons.Add(InvalidCiWatchInterval);
+        }
+
+        if (ciWatch.DailyLimitPerRepo is < 1 or > CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.MaxDailyLimitPerRepo)
+        {
+            reasons.Add(InvalidCiWatchDailyLimit);
+        }
+
+        var events = ciWatch.Events ?? [];
+        if (events.Count == 0 || events.Any(e => !CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.IsAllowedEventName(e)))
+        {
+            reasons.Add(InvalidCiWatchEvents);
         }
     }
 

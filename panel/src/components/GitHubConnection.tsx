@@ -239,6 +239,18 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
               No se han podido consultar las instalaciones: {connection.installationsError}
             </div>
           ) : null}
+          {connection?.mode === 'App' &&
+          connection.installations.some((i) => !i.suspended && (i.actionsRead === false || i.checksRead === false)) ? (
+            <div className="warning-banner" role="status">
+              A esta app le faltan permisos para vigilar el CI o ver las comprobaciones de las PRs. Añade{' '}
+              <strong>Actions: read</strong> y <strong>Checks: read</strong>, y acepta el cambio en la instalación.{' '}
+              {isSafeHttpUrl(app.settingsUrl) ? (
+                <a href={app.settingsUrl} target="_blank" rel="noopener noreferrer">
+                  Abrir ajustes de la app
+                </a>
+              ) : null}
+            </div>
+          ) : null}
           <div className="modal-actions">
             {reposUrl ? (
               <a className="btn btn-primary" href={reposUrl}>

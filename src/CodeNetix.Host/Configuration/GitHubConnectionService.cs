@@ -120,6 +120,8 @@ internal sealed partial class GitHubConnectionService(
                 ["issues"] = "write",
                 ["pull_requests"] = "write",
                 ["metadata"] = "read",
+                ["actions"] = "read",
+                ["checks"] = "read",
             },
             ["default_events"] = Array.Empty<string>(),
         });

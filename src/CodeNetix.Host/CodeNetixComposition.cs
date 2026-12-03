@@ -9,6 +9,7 @@ using CodeNetix.Ingestion.Features.PollGitHub;
 using CodeNetix.Ingestion.Features.ReadSentryContext;
 using CodeNetix.Ingestion.Features.ReceiveGitHubWebhook;
 using CodeNetix.Ingestion.Features.ReceiveSentryWebhook;
+using CodeNetix.Ingestion.Features.WatchCi;
 using CodeNetix.Persistence;
 using CodeNetix.Pipeline;
 using CodeNetix.Pipeline.Features.Budget;
@@ -119,7 +120,15 @@ internal static class CodeNetixComposition
                 instance.Sentry ??= new SentryInstanceOptions();
                 var sentryProjects = configuration.GetSection(SentryInstanceOptions.ProjectsKey);
                 instance.Sentry.Projects = sentryProjects.Exists() ? SentryInstanceOptions.ReadProjects(sentryProjects) : new(StringComparer.OrdinalIgnoreCase);
+
+                instance.CiWatch ??= new CiWatchInstanceOptions();
+                var ciEvents = configuration.GetSection(CiWatchInstanceOptions.EventsKey);
+                if (ciEvents.Exists())
+                {
+                    instance.CiWatch.Events = PollingInstanceOptions.ReadRepositories(ciEvents);
+                }
             });
+        builder.AddCiWatchOptions();
         builder.Services.AddOptions<PricingOptions>()
             .Configure<IOptions<InstanceOptions>>((pricing, instance) =>
             {
@@ -253,6 +262,41 @@ internal static class CodeNetixComposition
         builder.Services.AddOptions<SentryWebhookOptions>()
             .Configure<IOptions<InstanceOptions>>((webhook, instance) =>
                 webhook.Secret = (instance.Value.Sentry ?? new SentryInstanceOptions()).EffectiveWebhookSecret);
+    }
+
+    /// <summary>Sondeo de vigilancia de CI y despliegues (historia 9.4), solo en <c>serve</c>.</summary>
+    public static void AddCiWatchPolling(this WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddCodeNetixCiWatchPolling();
+    }
+
+    private static void AddCiWatchOptions(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddOptions<CiWatchOptions>()
+            .Configure<IOptions<InstanceOptions>>((ci, instance) =>
+            {
+                var source = instance.Value.CiWatch ?? new CiWatchInstanceOptions();
+                ci.Interval = TimeSpan.FromSeconds(source.IntervalSeconds);
+                ci.DailyLimitPerRepo = source.DailyLimitPerRepo;
+                ci.Events.Clear();
+                foreach (var ev in source.Events ?? [])
+                {
+                    if (CiWatchOptions.IsAllowedEventName(ev))
+                    {
+                        var normalized = ev.Trim().ToLowerInvariant();
+                        if (!ci.Events.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                        {
+                            ci.Events.Add(normalized);
+                        }
+                    }
+                }
+
+                if (ci.Events.Count == 0)
+                {
+                    ci.Events.AddRange(CiWatchOptions.DefaultEvents);
+                }
+            });
     }
 
     /// <summary>

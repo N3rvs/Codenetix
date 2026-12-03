@@ -307,6 +307,9 @@ internal sealed partial class FakeGitHub : IAsyncDisposable
         // GitHub App (historia 9.1): manifest, instalaciones, tokens de instalación y listados.
         MapAppEndpoints();
 
+        // GitHub Actions y comprobaciones de un commit (historia 9.4).
+        MapActionsEndpoints();
+
         // Cualquier otra ruta (p. ej. el protocolo HTTP de git en un clon): se registra y responde 404.
         _app.MapFallback((HttpContext context) =>
         {

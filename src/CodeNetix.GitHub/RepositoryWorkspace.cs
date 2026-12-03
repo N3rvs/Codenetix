@@ -307,8 +307,8 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         await RunCheckedAsync(
             path,
             [
-                "-c", "user.name=CodeNetix",
-                "-c", "user.email=codenetix@users.noreply.github.com",
+                "-c", $"user.name={CodeNetixCommitIdentity.Name}",
+                "-c", $"user.email={CodeNetixCommitIdentity.Email}",
                 "-c", "commit.gpgsign=false",
                 "commit", "--quiet", "--no-verify", "--allow-empty", "-m", safeMessage,
             ],

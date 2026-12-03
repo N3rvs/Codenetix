@@ -42,6 +42,25 @@ internal sealed class InstanceOptions
 
     /// <summary>Webhook de Sentry y correspondencia proyecto → repositorio (<c>CODENETIX__Sentry__*</c>, FR-7, FR-8). Solo <c>serve</c>.</summary>
     public SentryInstanceOptions Sentry { get; set; } = new();
+
+    /// <summary>Vigilancia de CI y despliegues en GitHub Actions (<c>CODENETIX__CiWatch__*</c>, historia 9.4). Solo <c>serve</c>.</summary>
+    public CiWatchInstanceOptions CiWatch { get; set; } = new();
+}
+
+internal sealed class CiWatchInstanceOptions
+{
+    public const string SectionName = InstanceOptions.SectionName + ":CiWatch";
+
+    public const string EventsKey = SectionName + ":Events";
+
+    /// <summary><c>CODENETIX__CiWatch__IntervalSeconds</c> (por defecto 300, entre 60 y 86400).</summary>
+    public int IntervalSeconds { get; set; } = CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.DefaultIntervalSeconds;
+
+    /// <summary><c>CODENETIX__CiWatch__DailyLimitPerRepo</c> (por defecto 3, entre 1 y 1000).</summary>
+    public int DailyLimitPerRepo { get; set; } = CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.DefaultDailyLimitPerRepo;
+
+    /// <summary><c>CODENETIX__CiWatch__Events</c> (por defecto <c>push,schedule,workflow_dispatch</c>).</summary>
+    public List<string> Events { get; set; } = [.. CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.DefaultEvents];
 }
 
 internal sealed class SentryInstanceOptions

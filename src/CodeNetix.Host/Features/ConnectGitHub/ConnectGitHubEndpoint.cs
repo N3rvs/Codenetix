@@ -73,7 +73,15 @@ internal static class ConnectGitHubEndpoint
             ? new GitHubAppResponse(stored.Slug, stored.OwnerLogin, stored.OwnerType, stored.HtmlUrl, state.InstallUrl!, state.SettingsUrl!, stored.Installed)
             : null;
         var installations = state.Installations
-            .Select(i => new GitHubInstallationResponse(i.Installation.Id, i.Installation.AccountLogin, i.Installation.AccountType, i.Installation.AllRepositories, i.Installation.Suspended, i.ManageUrl))
+            .Select(i => new GitHubInstallationResponse(
+                i.Installation.Id,
+                i.Installation.AccountLogin,
+                i.Installation.AccountType,
+                i.Installation.AllRepositories,
+                i.Installation.Suspended,
+                i.ManageUrl,
+                i.Installation.ActionsRead,
+                i.Installation.ChecksRead))
             .ToList();
         return Results.Ok(new GitHubConnectionResponse(
             state.Mode.ToString(),
@@ -210,7 +218,15 @@ internal sealed record GitHubAppResponse(string Slug, string Account, string Acc
 
 /// <param name="AllRepositories">Todos los repos de la cuenta; si no, una selección.</param>
 /// <param name="ManageUrl">Página de GitHub para cambiar la selección de repos.</param>
-internal sealed record GitHubInstallationResponse(long Id, string Account, string AccountType, bool AllRepositories, bool Suspended, string ManageUrl);
+internal sealed record GitHubInstallationResponse(
+    long Id,
+    string Account,
+    string AccountType,
+    bool AllRepositories,
+    bool Suspended,
+    string ManageUrl,
+    bool ActionsRead = true,
+    bool ChecksRead = true);
 
 internal sealed record GitHubAppDisconnectResponse(string SettingsUrl);
 

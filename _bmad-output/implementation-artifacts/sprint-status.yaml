@@ -96,3 +96,5 @@ development_status:
   epic-9: in-progress
   9-1-conectar-con-github-desde-el-panel: done
   9-2-cualquier-proyecto-perfiles-de-prueba: done
+  9-3-python-y-java-en-el-sandbox: done
+  9-4-vigilar-ci-y-despliegues: in-progress

@@ -12,6 +12,7 @@ using CodeNetix.Host.Features.ListIgnoredEvents;
 using CodeNetix.Host.Features.ListRuns;
 using CodeNetix.Host.Features.ReceiveWebhook;
 using CodeNetix.Host.Features.SubmitManualEvent;
+using CodeNetix.Host.Features.WatchCi;
 using CodeNetix.Host.Hubs;
 using CodeNetix.Host.Secrets;
 using CodeNetix.Sandbox.Gateway;
@@ -55,6 +56,9 @@ internal static class ServeMode
 
         // Webhook de Sentry (FR-7, FR-8): solo en serve (:5001); sin CODENETIX__Sentry__WebhookSecret está desactivado.
         builder.AddSentryWebhooks();
+
+        // Vigilancia de CI y despliegues (historia 9.4): sondeo con ETag cada 5 min sobre los repositorios marcados en el Panel.
+        builder.AddCiWatchPolling();
 
         builder.Services.AddSingleton<IRunEventPublisher, RunsHubEventPublisher>();
         builder.Services.AddSignalR();
@@ -117,6 +121,7 @@ internal static class ServeMode
         app.MapCancelRun();
         app.MapConfigureSecrets();
         app.MapConnectGitHub();
+        app.MapWatchCi();
         app.MapHub<RunsHub>(RunsHub.Route);
 
         // /api, /hubs y /openapi desconocidos -> 404 (ProblemDetails), nunca index.html.

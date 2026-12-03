@@ -31,13 +31,41 @@ internal static class PullRequestBodyBuilder
         return TextLimits.Truncate(redactor.Redact(raw), MaxTitleLength);
     }
 
+    public static string BuildCiTitle(CiFailureInfo ciFailure, string problem, ISecretRedactor redactor, PolicyResult? policy = null)
+    {
+        ArgumentNullException.ThrowIfNull(ciFailure);
+        ArgumentNullException.ThrowIfNull(redactor);
+        var workflow = CollapseSingleLine(ciFailure.Workflow);
+        var cleanProblem = CollapseSingleLine(problem);
+        var raw = string.IsNullOrEmpty(cleanProblem)
+            ? string.Create(CultureInfo.InvariantCulture, $"fix(ci): arreglar fallo en {workflow} (#{ciFailure.RunNumber})")
+            : string.Create(CultureInfo.InvariantCulture, $"fix(ci): {workflow} — {cleanProblem}");
+        if (policy?.RiskClass == RiskClass.NeedsAttention)
+        {
+            raw = NeedsAttentionTitlePrefix + raw;
+        }
+
+        return TextLimits.Truncate(redactor.Redact(raw), MaxTitleLength);
+    }
+
     public static string BuildCommitMessage(Guid runId, long issueNumber, string issueTitle, ISecretRedactor redactor)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var subject = BuildTitle(issueNumber, issueTitle, redactor);
         var raw = string.Create(
             CultureInfo.InvariantCulture,
-            $"{subject}\n\nRefs #{issueNumber}\nCodeNetix-Run: {runId:D}");
+            $"{subject}\n\nRefs #{issueNumber}\n{CodeNetixCommitIdentity.RunTrailer} {runId:D}");
+        return redactor.Redact(raw);
+    }
+
+    public static string BuildCiCommitMessage(Guid runId, CiFailureInfo ciFailure, string problem, ISecretRedactor redactor)
+    {
+        ArgumentNullException.ThrowIfNull(ciFailure);
+        ArgumentNullException.ThrowIfNull(redactor);
+        var subject = BuildCiTitle(ciFailure, problem, redactor);
+        var raw = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{subject}\n\nOrigen: fallo de CI en {CollapseSingleLine(ciFailure.Workflow)} (#{ciFailure.RunNumber}, rama {CollapseSingleLine(ciFailure.Branch)})\n{CollapseSingleLine(ciFailure.RunUrl)}\n{CodeNetixCommitIdentity.RunTrailer} {runId:D}");
         return redactor.Redact(raw);
     }
 
@@ -54,7 +82,8 @@ internal static class PullRequestBodyBuilder
         decimal? costUsd = null,
         PolicyResult? policy = null,
         RunCostSummary? cost = null,
-        ProjectProfile? profile = null)
+        ProjectProfile? profile = null,
+        CiFailureInfo? ciFailure = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(verdicts);
@@ -65,9 +94,21 @@ internal static class PullRequestBodyBuilder
 
         // 1. Origen / Evento
         sb.AppendLine("## Origen");
-        sb.AppendLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"- Issue: https://github.com/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{issueNumber} (Closes #{issueNumber})"));
+        if (ciFailure is not null)
+        {
+            var shortSha = ciFailure.HeadSha.Length > 8 ? ciFailure.HeadSha[..8] : ciFailure.HeadSha;
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Fallo de CI: workflow {InlineCode(CollapseSingleLine(ciFailure.Workflow))} (ejecución #{ciFailure.RunNumber} en {InlineCode(CollapseSingleLine(ciFailure.Branch))}, commit {InlineCode(shortSha)}, conclusión {InlineCode(CollapseSingleLine(ciFailure.Conclusion))})"));
+            sb.AppendLine($"- Ejecución fallida: {CollapseSingleLine(ciFailure.RunUrl)}");
+        }
+        else
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Issue: https://github.com/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{issueNumber} (Closes #{issueNumber})"));
+        }
+
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Evento: {InlineCode(eventId.ToString("D"))}"));
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Ejecución: {InlineCode(runId.ToString("D"))} ({InlineCode(RunShortId.Of(runId))})"));
         sb.AppendLine();

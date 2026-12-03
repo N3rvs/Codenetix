@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using CodeNetix.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,9 @@ internal sealed record GitHubResponse(
     JsonElement? ErrorBody = null,
     string? ETag = null,
     TimeSpan? RetryAfter = null);
+
+/// <summary>Registro descargado (historia 9.4): <see cref="Text"/> es la cola del registro, solo en 2xx.</summary>
+internal sealed record GitHubLogResponse(HttpStatusCode Status, string? Text, bool Truncated, bool RateLimited, TimeSpan? RetryAfter);
 
 /// <summary>
 /// Cliente HTTP mínimo de la API REST de GitHub. Envía <c>Authorization: Bearer</c>,
@@ -94,7 +98,21 @@ internal sealed class GitHubApiClient : IDisposable
         {
             Timeout = timeout,
         };
+
+        // Descargas de registros desde URL firmadas (historia 9.4): otro cliente, sin credenciales ni redirecciones.
+        _downloadHttp = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            Credentials = null,
+        })
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
     }
+
+    private readonly HttpClient _downloadHttp;
 
     /// <summary>Proveedor de credenciales en uso.</summary>
     internal GitHubCredentials Credentials => _credentials;
@@ -209,6 +227,151 @@ internal sealed class GitHubApiClient : IDisposable
         }
     }
 
+    /// <summary>Plazo total para descargar un registro (cabeceras y cuerpo).</summary>
+    public static readonly TimeSpan LogDownloadTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>Tope de bytes que se leen de un registro, aunque sea más grande: se conserva lo último leído.</summary>
+    public const long MaxLogBytesRead = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// Historia 9.4: <c>GET {ApiUrl}/{relativePath}</c> de un registro de GitHub Actions (<c>…/actions/jobs/{id}/logs</c>). GitHub
+    /// responde con una redirección a una URL firmada de descarga (otro host): se sigue una sola vez y <b>sin</b> la
+    /// cabecera <c>Authorization</c> (el token no sale nunca hacia ese host), solo si es <c>https</c> (o el mismo esquema que
+    /// <c>ApiUrl</c>, para un GitHub local) y sin credenciales en la URL. Del cuerpo se conservan solo los últimos
+    /// <paramref name="maxBytes"/> bytes (se lee como mucho <see cref="MaxLogBytesRead"/>). Nunca se ejecuta ni interpreta.
+    /// </summary>
+    public async Task<GitHubLogResponse> GetLogTailAsync(string relativePath, int maxBytes, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
+        var settings = _options.Value;
+        var (owner, repo) = OwnerOf(relativePath);
+        var token = await _credentials.GetTokenAsync(owner, repo, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token))
+        {
+            throw new GitHubUnavailableException(InvalidTokenReason);
+        }
+
+        var apiUrl = string.IsNullOrWhiteSpace(settings.ApiUrl) ? GitHubOptions.DefaultApiUrl : settings.ApiUrl.Trim();
+        if (!Uri.TryCreate(apiUrl.EndsWith('/') ? apiUrl : apiUrl + "/", UriKind.Absolute, out var baseUri)
+            || (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
+        {
+            throw new GitHubUnavailableException("CODENETIX__GitHub__ApiUrl no es una URL http(s) válida");
+        }
+
+        using var total = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        total.CancelAfter(LogDownloadTimeout);
+        try
+        {
+            var uri = new Uri(baseUri, relativePath);
+            var response = await SendOnceAsync(HttpMethod.Get, uri, null, null, token, total.Token).ConfigureAwait(false);
+            try
+            {
+                if (IsRedirect(response.StatusCode))
+                {
+                    var location = response.Headers.Location;
+                    var target = location is null ? null : location.IsAbsoluteUri ? location : new Uri(uri, location);
+                    if (target is null
+                        || !string.IsNullOrEmpty(target.UserInfo)
+                        || !(target.Scheme == Uri.UriSchemeHttps || string.Equals(target.Scheme, baseUri.Scheme, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        throw new GitHubUnavailableException(NotRespondingReason);
+                    }
+
+                    response.Dispose();
+
+                    // La URL firmada ya autoriza la descarga: sin Authorization (ni ninguna otra credencial).
+                    using var download = new HttpRequestMessage(HttpMethod.Get, target);
+                    download.Headers.UserAgent.Add(new ProductInfoHeaderValue("CodeNetix", "1.0"));
+                    response = await _downloadHttp.SendAsync(download, HttpCompletionOption.ResponseHeadersRead, total.Token).ConfigureAwait(false);
+                }
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized && settings.App is not null)
+                {
+                    _credentials.Invalidate(token);
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var rateLimited = IsRateLimited(response);
+                    return new GitHubLogResponse(response.StatusCode, null, false, rateLimited, rateLimited ? RetryAfterOf(response) : null);
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(total.Token).ConfigureAwait(false);
+                var (text, truncated) = await ReadTailAsync(stream, maxBytes, total.Token).ConfigureAwait(false);
+                return new GitHubLogResponse(response.StatusCode, text, truncated, false, null);
+            }
+            finally
+            {
+                response.Dispose();
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new GitHubUnavailableException(NotRespondingReason);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or DecoderFallbackException)
+        {
+            throw new GitHubUnavailableException(NotRespondingReason);
+        }
+    }
+
+    /// <summary>Lee <paramref name="stream"/> conservando sus últimos <paramref name="maxBytes"/> bytes (UTF-8, sin un carácter partido al principio).</summary>
+    internal static async Task<(string Text, bool Truncated)> ReadTailAsync(Stream stream, int maxBytes, CancellationToken cancellationToken)
+    {
+        var ring = new byte[maxBytes];
+        var buffer = new byte[81920];
+        long total = 0;
+        var start = 0;
+        var count = 0;
+        int read;
+        while (total < MaxLogBytesRead && (read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+            var offset = 0;
+            if (read >= maxBytes)
+            {
+                offset = read - maxBytes;
+                Buffer.BlockCopy(buffer, offset, ring, 0, maxBytes);
+                start = 0;
+                count = maxBytes;
+                continue;
+            }
+
+            for (var i = 0; i < read; i++)
+            {
+                var position = (start + count) % maxBytes;
+                ring[position] = buffer[i];
+                if (count < maxBytes)
+                {
+                    count++;
+                }
+                else
+                {
+                    start = (start + 1) % maxBytes;
+                }
+            }
+        }
+
+        var tail = new byte[count];
+        for (var i = 0; i < count; i++)
+        {
+            tail[i] = ring[(start + i) % maxBytes];
+        }
+
+        var truncated = total > count;
+        var skip = 0;
+        if (truncated)
+        {
+            // No empezar a mitad de un carácter UTF-8 (bytes de continuación 10xxxxxx).
+            while (skip < tail.Length && skip < 4 && (tail[skip] & 0xC0) == 0x80)
+            {
+                skip++;
+            }
+        }
+
+        return (new UTF8Encoding(false, false).GetString(tail, skip, tail.Length - skip), truncated);
+    }
+
     /// <summary>
     /// Motivo para una respuesta no satisfactoria: rate limit → reintentar más tarde; 401/403 → token;
     /// el resto (5xx, redirecciones no resueltas, otros inesperados) → GitHub no responde.
@@ -231,6 +394,7 @@ internal sealed class GitHubApiClient : IDisposable
     public void Dispose()
     {
         _http.Dispose();
+        _downloadHttp.Dispose();
         _ownedCredentials?.Dispose();
     }
 

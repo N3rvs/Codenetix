@@ -4,6 +4,7 @@ using CodeNetix.GitHub.Features.ListLabeledIssues;
 using CodeNetix.GitHub.Features.NotifyIssue;
 using CodeNetix.GitHub.Features.PublishPullRequest;
 using CodeNetix.GitHub.Features.TrackSentryIssue;
+using CodeNetix.GitHub.Features.WatchWorkflowRuns;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -49,6 +50,9 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<IPullRequestPublisher, PullRequestPublisher>();
         services.TryAddSingleton<ILabeledIssueSource, LabeledIssueSource>();
         services.TryAddSingleton<ISentryTrackingIssues, SentryTrackingIssues>();
+        services.TryAddSingleton<WorkflowRunSource>();
+        services.TryAddSingleton<IWorkflowRunSource>(sp => sp.GetRequiredService<WorkflowRunSource>());
+        services.TryAddSingleton<ICommitChecksReader>(sp => sp.GetRequiredService<WorkflowRunSource>());
         return services;
     }
 }

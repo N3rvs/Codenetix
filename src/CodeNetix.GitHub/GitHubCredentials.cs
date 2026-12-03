@@ -26,7 +26,18 @@ public enum GitHubCredentialMode
 /// <summary>Instalación de la GitHub App (<c>GET /app/installations</c>).</summary>
 /// <param name="AllRepositories"><c>repository_selection = all</c>; si no, una selección de repos.</param>
 /// <param name="HtmlUrl">Página de ajustes de la instalación en GitHub (<c>html_url</c>), si viene.</param>
-public sealed record GitHubInstallation(long Id, long AppId, string AccountLogin, string AccountType, bool AllRepositories, string? HtmlUrl, bool Suspended);
+/// <param name="ActionsRead">La instalación tiene permiso de lectura de <c>actions</c> (historia 9.4).</param>
+/// <param name="ChecksRead">La instalación tiene permiso de lectura de <c>checks</c> (historia 9.4).</param>
+public sealed record GitHubInstallation(
+    long Id,
+    long AppId,
+    string AccountLogin,
+    string AccountType,
+    bool AllRepositories,
+    string? HtmlUrl,
+    bool Suspended,
+    bool ActionsRead = true,
+    bool ChecksRead = true);
 
 /// <summary>
 /// Proveedor de credenciales del módulo GitHub (historia 9.1). Sustituye a la lectura directa de
@@ -301,6 +312,29 @@ internal sealed class GitHubCredentials : IDisposable
         return signingInput + "." + Base64Url(signature);
     }
 
+    /// <summary>Instalación activa para <paramref name="owner"/> en modo <c>App</c>, o <c>null</c> fuera de modo <c>App</c> / sin instalación.</summary>
+    public async Task<GitHubInstallation?> FindInstallationForOwnerAsync(string owner, CancellationToken cancellationToken)
+    {
+        if (_options.Value.App is not { } app || string.IsNullOrWhiteSpace(owner))
+        {
+            return null;
+        }
+
+        var trimmed = owner.Trim();
+        var cache = CacheFor(app);
+        var now = _time.GetUtcNow();
+        if (cache.Snapshot is { } snapshot && now - snapshot.LoadedAt < InstallationsCacheDuration
+            && snapshot.InstallationsByOwner.TryGetValue(trimmed, out var cached))
+        {
+            return cached;
+        }
+
+        _ = await FindInstallationIdAsync(app, trimmed, cancellationToken).ConfigureAwait(false);
+        return cache.Snapshot is { } updated && updated.InstallationsByOwner.TryGetValue(trimmed, out var resolved)
+            ? resolved
+            : null;
+    }
+
     public void Dispose() => _http.Dispose();
 
     private string CreateJwt(GitHubAppCredentials app) => CreateJwt(app, _time.GetUtcNow());
@@ -415,7 +449,19 @@ internal sealed class GitHubCredentials : IDisposable
             && string.Equals(selection.GetString(), "all", StringComparison.Ordinal);
         var htmlUrl = item.TryGetProperty("html_url", out var html) && html.ValueKind == JsonValueKind.String ? html.GetString() : null;
         var suspended = item.TryGetProperty("suspended_at", out var suspendedAt) && suspendedAt.ValueKind == JsonValueKind.String;
-        return new GitHubInstallation(id, appId, loginElement.GetString()!, type, all, htmlUrl, suspended);
+        var actionsRead = false;
+        var checksRead = false;
+        if (item.TryGetProperty("permissions", out var permissions) && permissions.ValueKind == JsonValueKind.Object)
+        {
+            actionsRead = permissions.TryGetProperty("actions", out var actions)
+                && actions.ValueKind == JsonValueKind.String
+                && actions.GetString() is "read" or "write";
+            checksRead = permissions.TryGetProperty("checks", out var checks)
+                && checks.ValueKind == JsonValueKind.String
+                && checks.GetString() is "read" or "write";
+        }
+
+        return new GitHubInstallation(id, appId, loginElement.GetString()!, type, all, htmlUrl, suspended, actionsRead, checksRead);
     }
 
     /// <summary>Petición a la API de GitHub (sin seguir redirecciones). Con <paramref name="jwt"/>, <c>Authorization: Bearer</c>.</summary>
@@ -533,12 +579,14 @@ internal sealed class GitHubCredentials : IDisposable
         public InstallationSnapshot Store(IReadOnlyList<GitHubInstallation> installations, DateTimeOffset now)
         {
             var byOwner = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            var installationsByOwner = new Dictionary<string, GitHubInstallation>(StringComparer.OrdinalIgnoreCase);
             foreach (var installation in installations.Where(i => !i.Suspended))
             {
                 byOwner.TryAdd(installation.AccountLogin, installation.Id);
+                installationsByOwner.TryAdd(installation.AccountLogin, installation);
             }
 
-            var snapshot = new InstallationSnapshot(byOwner, now);
+            var snapshot = new InstallationSnapshot(byOwner, installationsByOwner, now);
             Volatile.Write(ref _snapshot, snapshot);
             return snapshot;
         }
@@ -550,7 +598,10 @@ internal sealed class GitHubCredentials : IDisposable
         }
     }
 
-    private sealed record InstallationSnapshot(IReadOnlyDictionary<string, long> ByOwner, DateTimeOffset LoadedAt);
+    private sealed record InstallationSnapshot(
+        IReadOnlyDictionary<string, long> ByOwner,
+        IReadOnlyDictionary<string, GitHubInstallation> InstallationsByOwner,
+        DateTimeOffset LoadedAt);
 
     private sealed class TokenSlot
     {

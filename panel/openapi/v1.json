@@ -779,6 +779,154 @@
           }
         }
       }
+    },
+    "/api/ci": {
+      "get": {
+        "tags": [
+          "WatchCiEndpoint"
+        ],
+        "operationId": "GetCiWatchOverview",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CiWatchOverviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ci/repositories/{owner}/{repo}": {
+      "put": {
+        "tags": [
+          "WatchCiEndpoint"
+        ],
+        "operationId": "SetCiWatchedRepository",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SetCiWatchedRepositoryRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetCiWatchedRepositoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/checks": {
+      "get": {
+        "tags": [
+          "WatchCiEndpoint"
+        ],
+        "operationId": "GetRunChecks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunChecksResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -806,6 +954,261 @@
             "type": "boolean"
           }
         }
+      },
+      "CiFailureInfo": {
+        "required": [
+          "id",
+          "repository",
+          "workflowId",
+          "workflow",
+          "workflowRunId",
+          "runNumber",
+          "branch",
+          "headSha",
+          "event",
+          "conclusion",
+          "runUrl",
+          "failedAt",
+          "detectedAt",
+          "outcome",
+          "detail",
+          "eventId",
+          "runId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "workflowId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "workflowRunId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "runNumber": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "headSha": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "conclusion": {
+            "type": "string"
+          },
+          "runUrl": {
+            "type": "string"
+          },
+          "failedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "detectedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CiFailureOutcome"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "eventId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "runId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "CiFailureOutcome": {
+        "enum": [
+          "RunLaunched",
+          "Duplicate",
+          "AlreadyFixed",
+          "DailyLimit",
+          "SelfCaused"
+        ]
+      },
+      "CiPermissionWarningResponse": {
+        "required": [
+          "mode",
+          "message",
+          "settingsUrl",
+          "manageUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "settingsUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "manageUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "CiRepositoryStatus": {
+        "enum": [
+          "Pending",
+          "Ok",
+          "MissingPermission",
+          "Unavailable"
+        ]
+      },
+      "CiWatchOverviewResponse": {
+        "required": [
+          "watchedRepositories",
+          "failures",
+          "permissionWarning"
+        ],
+        "type": "object",
+        "properties": {
+          "watchedRepositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CiWatchedRepository"
+            }
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CiFailureInfo"
+            }
+          },
+          "permissionWarning": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CiPermissionWarningResponse"
+              }
+            ]
+          }
+        }
+      },
+      "CiWatchedRepository": {
+        "required": [
+          "fullName",
+          "watchedSince",
+          "status",
+          "branch",
+          "message",
+          "lastCheckedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "watchedSince": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CiRepositoryStatus"
+          },
+          "branch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "message": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastCheckedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "CommitCheck": {
+        "required": [
+          "name",
+          "state",
+          "url"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CommitChecksState"
+          },
+          "url": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "CommitChecksState": {
+        "enum": [
+          "Pending",
+          "Success",
+          "Failure",
+          "None",
+          "Unavailable"
+        ]
       },
       "ConfigSource": {
         "enum": [
@@ -1030,6 +1433,14 @@
           },
           "manageUrl": {
             "type": "string"
+          },
+          "actionsRead": {
+            "type": "boolean",
+            "default": true
+          },
+          "checksRead": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -1286,6 +1697,93 @@
           "NeedsAttention"
         ]
       },
+      "RunChecksResponse": {
+        "required": [
+          "state",
+          "total",
+          "succeeded",
+          "failed",
+          "pending",
+          "commitSha",
+          "checksUrl",
+          "checks",
+          "missingPermission",
+          "reason",
+          "permissionAdvice",
+          "appSettingsUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/CommitChecksState"
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "succeeded": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "failed": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "pending": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "commitSha": {
+            "type": "string"
+          },
+          "checksUrl": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitCheck"
+            }
+          },
+          "missingPermission": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "permissionAdvice": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "appSettingsUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "RunCostSummary": {
         "required": [
           "estimatedCostUsd",
@@ -1413,6 +1911,12 @@
           },
           {
             "$ref": "#/components/schemas/RunEventProjectProfileResolved"
+          },
+          {
+            "$ref": "#/components/schemas/RunEventCiFailureContextAttached"
+          },
+          {
+            "$ref": "#/components/schemas/RunEventCiFailureContextUnavailable"
           }
         ],
         "discriminator": {
@@ -1440,7 +1944,9 @@
             "PullRequestOpened": "#/components/schemas/RunEventPullRequestOpened",
             "SentryContextAttached": "#/components/schemas/RunEventSentryContextAttached",
             "SentryContextUnavailable": "#/components/schemas/RunEventSentryContextUnavailable",
-            "ProjectProfileResolved": "#/components/schemas/RunEventProjectProfileResolved"
+            "ProjectProfileResolved": "#/components/schemas/RunEventProjectProfileResolved",
+            "CiFailureContextAttached": "#/components/schemas/RunEventCiFailureContextAttached",
+            "CiFailureContextUnavailable": "#/components/schemas/RunEventCiFailureContextUnavailable"
           }
         }
       },
@@ -1517,6 +2023,125 @@
             "format": "int32"
           },
           "error": {
+            "type": "string"
+          },
+          "seq": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stageId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RunEventCiFailureContextAttached": {
+        "required": [
+          "workflowRunId",
+          "workflow",
+          "jobs",
+          "characters",
+          "truncated"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "CiFailureContextAttached"
+            ],
+            "type": "string"
+          },
+          "workflowRunId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "jobs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "characters": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "seq": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stageId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RunEventCiFailureContextUnavailable": {
+        "required": [
+          "workflowRunId",
+          "reason"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "CiFailureContextUnavailable"
+            ],
+            "type": "string"
+          },
+          "workflowRunId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "reason": {
             "type": "string"
           },
           "seq": {
@@ -2978,6 +3603,32 @@
           }
         }
       },
+      "SetCiWatchedRepositoryRequest": {
+        "required": [
+          "watched"
+        ],
+        "type": "object",
+        "properties": {
+          "watched": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SetCiWatchedRepositoryResponse": {
+        "required": [
+          "fullName",
+          "watched"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "watched": {
+            "type": "boolean"
+          }
+        }
+      },
       "Spec": {
         "required": [
           "problem",
@@ -3262,6 +3913,9 @@
     },
     {
       "name": "ConnectGitHubEndpoint"
+    },
+    {
+      "name": "WatchCiEndpoint"
     }
   ]
 }

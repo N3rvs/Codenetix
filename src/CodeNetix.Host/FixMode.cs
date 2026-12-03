@@ -389,6 +389,12 @@ internal static class FixMode
             case "SentryContextUnavailable":
                 return $"[{seq}] SentryContextUnavailable {GetString(item, "reason")}";
 
+            case "CiFailureContextAttached":
+                return $"[{seq}] CiFailureContextAttached {GetString(item, "workflow")} (run {GetNumber(item, "workflowRunId")}): {GetNumber(item, "jobs")} trabajo(s), {GetNumber(item, "characters")} caracteres";
+
+            case "CiFailureContextUnavailable":
+                return $"[{seq}] CiFailureContextUnavailable {GetString(item, "reason")}";
+
             case "VerdictRecorded":
                 return $"[{seq}] VerdictRecorded ronda {GetNumber(item, "round")} {GetString(item, "reviewer")} → {GetString(item, "decision")} ({GetNumber(item, "findingCount")} hallazgo(s))";
 

@@ -37,5 +37,5 @@ internal static class ListIgnoredEventsEndpoint
     }
 }
 
-/// <param name="Source"><c>Manual</c>, <c>GitHub</c>, <c>Sentry</c> o <c>GitHubAction</c>.</param>
+/// <param name="Source"><c>Manual</c>, <c>GitHub</c>, <c>Sentry</c>, <c>GitHubAction</c> o <c>GitHubActions</c>.</param>
 internal sealed record IgnoredEventSummary(Guid EventId, string Source, string ObjectKey, string? Reason, DateTimeOffset ReceivedAt);

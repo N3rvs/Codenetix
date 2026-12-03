@@ -8,6 +8,7 @@ using CodeNetix.Ingestion.Features.ReceiveSentryWebhook;
 using CodeNetix.Ingestion.Features.RecordLabelEvent;
 using CodeNetix.Ingestion.Features.SubmitGitHubActionEvent;
 using CodeNetix.Ingestion.Features.SubmitManualEvent;
+using CodeNetix.Ingestion.Features.WatchCi;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -44,6 +45,13 @@ public static class IngestionServiceCollectionExtensions
         services.AddSingleton<IManualEventIngestion, ManualEventIngestion>();
         services.AddSingleton<IGitHubActionEventIngestion, GitHubActionEventIngestion>();
         services.TryAddSingleton<LabelEventRecorder>();
+
+        // Vigilancia de CI (historia 9.4): servicio del Panel, evaluador común (sondeo + webhook) y contexto para el Analista.
+        services.AddOptions<CiWatchOptions>();
+        services.TryAddSingleton<CiFailureRecorder>();
+        services.TryAddSingleton<ICiWatchService, CiWatchService>();
+        services.TryAddSingleton<ICiFailureContextProvider, CiFailureContextProvider>();
+
         services.AddSingleton<AcceptedEventSource>();
         services.AddSingleton<IAcceptedEventSource>(sp => sp.GetRequiredService<AcceptedEventSource>());
         services.AddSingleton<IEventReader>(sp => sp.GetRequiredService<AcceptedEventSource>());
@@ -100,6 +108,26 @@ public static class IngestionServiceCollectionExtensions
         services.TryAddSingleton<IGitHubWebhookIngestion>(sp => sp.GetRequiredService<GitHubWebhookIngestion>());
         services.TryAddSingleton<GitHubWebhookProcessor>();
         services.AddHostedService(sp => sp.GetRequiredService<GitHubWebhookProcessor>());
+        return services;
+    }
+
+    /// <summary>
+    /// Registra el sondeo de ejecuciones de GitHub Actions (historia 9.4): <see cref="CiWatchPoller"/> y
+    /// <see cref="CiWatchPollingService"/>. Solo para <c>serve</c>.
+    /// </summary>
+    public static IServiceCollection AddCodeNetixCiWatchPolling(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddOptions<CiWatchOptions>();
+        services.TryAddSingleton<CiFailureRecorder>();
+        services.TryAddSingleton<CiWatchPoller>();
+        services.TryAddSingleton<ICiWatchPollCycle>(sp => sp.GetRequiredService<CiWatchPoller>());
+        services.Replace(ServiceDescriptor.Singleton<ICiWatchService>(sp => new CiWatchService(
+            sp.GetRequiredService<IDbContextFactory<IngestionDbContext>>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<CiWatchPoller>())));
+        services.AddHostedService<CiWatchPollingService>();
         return services;
     }
 }

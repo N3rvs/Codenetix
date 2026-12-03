@@ -14,8 +14,17 @@ internal sealed class IngestionDbContext(DbContextOptions<IngestionDbContext> op
     public const string MigrationsHistoryTable = "__ef_migrations_" + Prefix;
     public const string EventsTable = Prefix + "_events";
     public const string DedupKeyIndex = "ux_" + EventsTable + "_dedup_key";
+    public const string CiWatchedReposTable = Prefix + "_ci_watched_repos";
+    public const string CiWatchedReposFullNameIndex = "ux_" + CiWatchedReposTable + "_full_name";
+    public const string CiFailuresTable = Prefix + "_ci_failures";
+    public const string CiFailuresRepoRunIndex = "ux_" + CiFailuresTable + "_repo_run_id";
+    public const string CiFailuresDetectedIndex = "ix_" + CiFailuresTable + "_detected_at";
 
     public DbSet<EventRecord> Events => Set<EventRecord>();
+
+    public DbSet<CiWatchedRepositoryRecord> CiWatchedRepositories => Set<CiWatchedRepositoryRecord>();
+
+    public DbSet<CiFailureRecord> CiFailures => Set<CiFailureRecord>();
 
     /// <summary>Configura SQLite con el historial de migraciones del módulo.</summary>
     public static void Configure(DbContextOptionsBuilder builder, string connectionString)
@@ -51,6 +60,52 @@ internal sealed class IngestionDbContext(DbContextOptions<IngestionDbContext> op
 
         // La deduplicación la garantiza el índice, no una consulta previa (AD-4).
         events.HasIndex(e => e.DedupKey).IsUnique().HasDatabaseName(DedupKeyIndex);
+
+        var watched = modelBuilder.Entity<CiWatchedRepositoryRecord>();
+        watched.ToTable(CiWatchedReposTable);
+        watched.HasKey(w => w.Id).HasName("pk_" + CiWatchedReposTable);
+        watched.Property(w => w.Id).HasColumnName("id").ValueGeneratedNever();
+        watched.Property(w => w.FullName).HasColumnName("full_name").IsRequired();
+        watched.Property(w => w.Owner).HasColumnName("owner").IsRequired();
+        watched.Property(w => w.Repo).HasColumnName("repo").IsRequired();
+        watched.Property(w => w.WatchedSince)
+            .HasColumnName("watched_since")
+            .HasConversion(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
+        watched.Property(w => w.Status).HasColumnName("status").HasConversion<string>().IsRequired();
+        watched.Property(w => w.Branch).HasColumnName("branch");
+        watched.Property(w => w.Message).HasColumnName("message");
+        watched.Property(w => w.LastCheckedAt)
+            .HasColumnName("last_checked_at")
+            .HasConversion<long?>(
+                v => v.HasValue ? v.Value.UtcTicks : null,
+                v => v.HasValue ? new DateTimeOffset(v.Value, TimeSpan.Zero) : null);
+        watched.HasIndex(w => w.FullName).IsUnique().HasDatabaseName(CiWatchedReposFullNameIndex);
+
+        var failures = modelBuilder.Entity<CiFailureRecord>();
+        failures.ToTable(CiFailuresTable);
+        failures.HasKey(f => f.Id).HasName("pk_" + CiFailuresTable);
+        failures.Property(f => f.Id).HasColumnName("id").ValueGeneratedNever();
+        failures.Property(f => f.Repository).HasColumnName("repository").IsRequired();
+        failures.Property(f => f.WorkflowId).HasColumnName("workflow_id");
+        failures.Property(f => f.Workflow).HasColumnName("workflow").IsRequired();
+        failures.Property(f => f.WorkflowRunId).HasColumnName("workflow_run_id");
+        failures.Property(f => f.RunNumber).HasColumnName("run_number");
+        failures.Property(f => f.Branch).HasColumnName("branch").IsRequired();
+        failures.Property(f => f.HeadSha).HasColumnName("head_sha").IsRequired();
+        failures.Property(f => f.Event).HasColumnName("event").IsRequired();
+        failures.Property(f => f.Conclusion).HasColumnName("conclusion").IsRequired();
+        failures.Property(f => f.RunUrl).HasColumnName("run_url").IsRequired();
+        failures.Property(f => f.FailedAt)
+            .HasColumnName("failed_at")
+            .HasConversion(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
+        failures.Property(f => f.DetectedAt)
+            .HasColumnName("detected_at")
+            .HasConversion(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
+        failures.Property(f => f.Outcome).HasColumnName("outcome").HasConversion<string>().IsRequired();
+        failures.Property(f => f.Detail).HasColumnName("detail");
+        failures.Property(f => f.EventId).HasColumnName("event_id");
+        failures.HasIndex(f => new { f.Repository, f.WorkflowRunId }).IsUnique().HasDatabaseName(CiFailuresRepoRunIndex);
+        failures.HasIndex(f => f.DetectedAt).HasDatabaseName(CiFailuresDetectedIndex);
     }
 }
 

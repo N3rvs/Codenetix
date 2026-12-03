@@ -5,12 +5,13 @@ using System.Threading.Channels;
 using CodeNetix.Contracts;
 using CodeNetix.Ingestion.Features.RecordLabelEvent;
 using CodeNetix.Ingestion.Features.SubmitGitHubActionEvent;
+using CodeNetix.Ingestion.Features.WatchCi;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace CodeNetix.Ingestion.Features.ReceiveGitHubWebhook;
 
-/// <summary>Disparo de un webhook pendiente de resolver su evento <c>labeled</c>.</summary>
+/// <summary>Disparo de un webhook pendiente de procesarse de forma asíncrona (<c>issues/labeled</c> o <c>workflow_run/completed</c>).</summary>
 /// <param name="IssueUpdatedAt"><c>issue.updated_at</c> del payload: el momento del etiquetado, para descartar eventos antiguos.</param>
 /// <param name="Attempt">Intentos ya hechos (0 en la primera lectura de la cola).</param>
 internal sealed record GitHubWebhookWorkItem(
@@ -21,7 +22,9 @@ internal sealed record GitHubWebhookWorkItem(
     string Label,
     string Sender,
     DateTimeOffset? IssueUpdatedAt,
-    int Attempt = 0);
+    int Attempt = 0,
+    WorkflowRunInfo? WorkflowRun = null,
+    string? DefaultBranch = null);
 
 /// <summary>
 /// Recepción síncrona del webhook de GitHub (AD-4, FR-7): firma, filtro y cola en memoria, sin E/S, para que el endpoint
@@ -31,16 +34,23 @@ internal sealed record GitHubWebhookWorkItem(
 internal sealed partial class GitHubWebhookIngestion : IGitHubWebhookIngestion
 {
     public const string PingEvent = "ping";
+    public const string WorkflowRunEvent = "workflow_run";
+    public const string CompletedAction = "completed";
 
     private readonly GitHubWebhookOptions _options;
+    private readonly IOptions<CiWatchOptions>? _ciOptions;
     private readonly ILogger<GitHubWebhookIngestion> _logger;
     private readonly Channel<GitHubWebhookWorkItem> _queue;
     private readonly ConcurrentDictionary<string, byte> _pending = new(StringComparer.OrdinalIgnoreCase);
 
-    public GitHubWebhookIngestion(IOptions<GitHubWebhookOptions> options, ILogger<GitHubWebhookIngestion> logger)
+    public GitHubWebhookIngestion(
+        IOptions<GitHubWebhookOptions> options,
+        ILogger<GitHubWebhookIngestion> logger,
+        IOptions<CiWatchOptions>? ciOptions = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value;
+        _ciOptions = ciOptions;
         _logger = logger;
         _queue = Channel.CreateBounded<GitHubWebhookWorkItem>(new BoundedChannelOptions(Math.Max(1, _options.QueueCapacity))
         {
@@ -98,9 +108,10 @@ internal sealed partial class GitHubWebhookIngestion : IGitHubWebhookIngestion
 
         var item = parsed.Item!;
         var repository = $"{item.Owner}/{item.Repo}";
+        var targetNumber = item.WorkflowRun?.Id ?? item.IssueNumber;
         if (deliveryId is not null && !_pending.TryAdd(deliveryId, 0))
         {
-            LogDuplicate(deliveryId, repository, item.IssueNumber);
+            LogDuplicate(deliveryId, repository, targetNumber);
             return new GitHubWebhookReceipt(GitHubWebhookOutcome.Duplicate);
         }
 
@@ -111,11 +122,11 @@ internal sealed partial class GitHubWebhookIngestion : IGitHubWebhookIngestion
                 _pending.TryRemove(deliveryId, out _);
             }
 
-            LogQueueFull(deliveryId ?? "-", repository, item.IssueNumber);
+            LogQueueFull(deliveryId ?? "-", repository, targetNumber);
             return new GitHubWebhookReceipt(GitHubWebhookOutcome.QueueFull, "hay demasiadas entregas pendientes; reenvíala más tarde.");
         }
 
-        LogQueued(deliveryId ?? "-", repository, item.IssueNumber, item.Sender);
+        LogQueued(deliveryId ?? "-", repository, targetNumber, item.Sender);
         return new GitHubWebhookReceipt(GitHubWebhookOutcome.Queued);
     }
 
@@ -133,9 +144,14 @@ internal sealed partial class GitHubWebhookIngestion : IGitHubWebhookIngestion
 
     private (GitHubWebhookReceipt? Receipt, GitHubWebhookWorkItem? Item) Parse(string eventName, ReadOnlyMemory<byte> body, string? deliveryId)
     {
+        if (string.Equals(eventName, WorkflowRunEvent, StringComparison.Ordinal))
+        {
+            return ParseWorkflowRun(body, deliveryId);
+        }
+
         if (!string.Equals(eventName, GitHubActionEventIngestion.IssuesEvent, StringComparison.Ordinal))
         {
-            return Ignored($"el evento '{GitHubActionEventIngestion.Shown(eventName)}' no dispara trabajo: solo issues/labeled (y ping).");
+            return Ignored($"el evento '{GitHubActionEventIngestion.Shown(eventName)}' no dispara trabajo: solo issues/labeled, workflow_run/completed y ping.");
         }
 
         JsonDocument document;
@@ -223,6 +239,164 @@ internal sealed partial class GitHubWebhookIngestion : IGitHubWebhookIngestion
         static (GitHubWebhookReceipt?, GitHubWebhookWorkItem?) Ignored(string reason) => (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, reason), null);
 
         static (GitHubWebhookReceipt?, GitHubWebhookWorkItem?) Invalid(string reason) => (new GitHubWebhookReceipt(GitHubWebhookOutcome.InvalidPayload, reason), null);
+    }
+
+    private (GitHubWebhookReceipt? Receipt, GitHubWebhookWorkItem? Item) ParseWorkflowRun(ReadOnlyMemory<byte> body, string? deliveryId)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            return (new GitHubWebhookReceipt(GitHubWebhookOutcome.InvalidPayload, "el cuerpo no es un JSON válido."), null);
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.InvalidPayload, "el cuerpo no es un objeto JSON."), null);
+            }
+
+            var action = GitHubActionEventIngestion.GetString(root, "action");
+            if (!string.Equals(action, CompletedAction, StringComparison.Ordinal))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, $"la acción '{GitHubActionEventIngestion.Shown(action)}' de workflow_run no dispara trabajo: solo 'completed'."), null);
+            }
+
+            if (!root.TryGetProperty("repository", out var repository) || repository.ValueKind != JsonValueKind.Object
+                || !GitHubActionEventIngestion.TrySplitRepository(GitHubActionEventIngestion.GetString(repository, "full_name"), out var owner, out var repo))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.InvalidPayload, "el evento no trae un repository.full_name válido (owner/repo)."), null);
+            }
+
+            owner = owner.ToLowerInvariant();
+            repo = repo.ToLowerInvariant();
+            if (_options.Repositories.Count > 0 && !_options.Repositories.Contains($"{owner}/{repo}"))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, $"el repositorio {owner}/{repo} no está en CODENETIX__GitHub__WebhookRepositories."), null);
+            }
+
+            var defaultBranch = GitHubActionEventIngestion.GetString(repository, "default_branch")?.Trim();
+
+            if (!root.TryGetProperty("workflow_run", out var runElement) || runElement.ValueKind != JsonValueKind.Object
+                || ParseWorkflowRunInfo(runElement) is not { } run)
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.InvalidPayload, "el evento workflow_run no trae datos de ejecución válidos."), null);
+            }
+
+            if (!CiFailureRecorder.IsActionableConclusion(run.Conclusion))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, $"la conclusión '{GitHubActionEventIngestion.Shown(run.Conclusion)}' de workflow_run no dispara trabajo: solo 'failure' o 'timed_out'."), null);
+            }
+
+            if (CiFailureRecorder.IsCodeNetixBranch(run.HeadBranch))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, $"la rama '{GitHubActionEventIngestion.Shown(run.HeadBranch)}' es de CodeNetix (antibucle)."), null);
+            }
+
+            if (!string.IsNullOrEmpty(defaultBranch) && !string.Equals(run.HeadBranch, defaultBranch, StringComparison.Ordinal))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, $"la rama '{GitHubActionEventIngestion.Shown(run.HeadBranch)}' no es la rama principal ('{GitHubActionEventIngestion.Shown(defaultBranch)}')."), null);
+            }
+
+            var allowedEvents = _ciOptions?.Value.Events is { Count: > 0 } configured ? configured : CiWatchOptions.DefaultEvents;
+            if (!allowedEvents.Any(e => string.Equals(e, run.Event, StringComparison.OrdinalIgnoreCase)))
+            {
+                return (new GitHubWebhookReceipt(GitHubWebhookOutcome.Ignored, $"el evento desencadenante '{GitHubActionEventIngestion.Shown(run.Event)}' no está configurado para vigilar CI."), null);
+            }
+
+            var sender = root.TryGetProperty("sender", out var senderElement) && senderElement.ValueKind == JsonValueKind.Object
+                ? GitHubActionEventIngestion.GetString(senderElement, "login")?.Trim()
+                : run.Actor;
+            var safeSender = LabelEventRecorder.IsLogin(sender) ? sender! : (run.Actor ?? "github-actions");
+
+            return (null, new GitHubWebhookWorkItem(
+                deliveryId,
+                owner,
+                repo,
+                IssueNumber: 0,
+                Label: string.Empty,
+                Sender: safeSender,
+                IssueUpdatedAt: null,
+                Attempt: 0,
+                WorkflowRun: run,
+                DefaultBranch: string.IsNullOrWhiteSpace(defaultBranch) ? null : defaultBranch));
+        }
+    }
+
+    internal static WorkflowRunInfo? ParseWorkflowRunInfo(JsonElement item)
+    {
+        if (!item.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.Number || !idEl.TryGetInt64(out var id) || id <= 0
+            || !item.TryGetProperty("workflow_id", out var wfEl) || wfEl.ValueKind != JsonValueKind.Number || !wfEl.TryGetInt64(out var workflowId) || workflowId <= 0)
+        {
+            return null;
+        }
+
+        var sha = GitHubActionEventIngestion.GetString(item, "head_sha")?.Trim();
+        var branch = GitHubActionEventIngestion.GetString(item, "head_branch")?.Trim();
+        var rawUrl = GitHubActionEventIngestion.GetString(item, "html_url")?.Trim();
+        if (string.IsNullOrEmpty(sha) || sha.Length is < 7 or > 64 || !sha.All(char.IsAsciiHexDigit)
+            || string.IsNullOrEmpty(branch)
+            || string.IsNullOrEmpty(rawUrl)
+            || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("https" or "http")
+            || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return null;
+        }
+
+        var createdAt = DateTimeOffset.TryParse(
+            GitHubActionEventIngestion.GetString(item, "created_at"),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var parsedCreated)
+            ? parsedCreated
+            : DateTimeOffset.UtcNow;
+
+        var runNumber = item.TryGetProperty("run_number", out var numEl) && numEl.ValueKind == JsonValueKind.Number && numEl.TryGetInt64(out var num) && num > 0
+            ? num
+            : 1L;
+
+        string? authorEmail = null;
+        string? committerEmail = null;
+        var codeNetixMessage = false;
+        if (item.TryGetProperty("head_commit", out var commit) && commit.ValueKind == JsonValueKind.Object)
+        {
+            authorEmail = commit.TryGetProperty("author", out var author) && author.ValueKind == JsonValueKind.Object
+                ? GitHubActionEventIngestion.GetString(author, "email")
+                : null;
+            committerEmail = commit.TryGetProperty("committer", out var committer) && committer.ValueKind == JsonValueKind.Object
+                ? GitHubActionEventIngestion.GetString(committer, "email")
+                : null;
+            codeNetixMessage = GitHubActionEventIngestion.GetString(commit, "message")?.Contains(CodeNetixCommitIdentity.RunTrailer, StringComparison.Ordinal) == true;
+        }
+
+        var actor = item.TryGetProperty("triggering_actor", out var triggering) && triggering.ValueKind == JsonValueKind.Object
+            ? GitHubActionEventIngestion.GetString(triggering, "login")
+            : item.TryGetProperty("actor", out var actorElement) && actorElement.ValueKind == JsonValueKind.Object
+                ? GitHubActionEventIngestion.GetString(actorElement, "login")
+                : null;
+
+        return new WorkflowRunInfo(
+            id,
+            workflowId,
+            GitHubActionEventIngestion.Shown(GitHubActionEventIngestion.GetString(item, "name") ?? GitHubActionEventIngestion.GetString(item, "display_title") ?? "workflow"),
+            runNumber,
+            GitHubActionEventIngestion.Shown(branch),
+            sha.ToLowerInvariant(),
+            GitHubActionEventIngestion.Shown(GitHubActionEventIngestion.GetString(item, "event") ?? "push"),
+            GitHubActionEventIngestion.Shown(GitHubActionEventIngestion.GetString(item, "status") ?? "completed"),
+            GitHubActionEventIngestion.GetString(item, "conclusion") is { } c ? GitHubActionEventIngestion.Shown(c) : null,
+            uri.AbsoluteUri,
+            createdAt,
+            actor is null ? null : GitHubActionEventIngestion.Shown(actor),
+            authorEmail is null ? null : GitHubActionEventIngestion.Shown(authorEmail),
+            committerEmail is null ? null : GitHubActionEventIngestion.Shown(committerEmail),
+            codeNetixMessage);
     }
 
     private static bool IsJson(string? contentType)
