@@ -52,6 +52,13 @@ public sealed class SandboxOptions
     /// </summary>
     public string? HostContainer { get; set; }
 
+    /// <summary>
+    /// <c>CODENETIX__Sandbox__GatewayRelay</c> (<c>auto</c>|<c>on</c>|<c>off</c>, por defecto <c>auto</c>): contenedor
+    /// relevo que hace llegar a los Sandboxes al Gateway cuando el host corre fuera de contenedor sobre Docker Desktop
+    /// (la IP del bridge pertenece a la VM de Docker, no al host). Ignorado si hay <see cref="HostContainer"/>.
+    /// </summary>
+    public GatewayRelayMode GatewayRelay { get; set; } = GatewayRelayMode.Auto;
+
     /// <summary><c>CODENETIX__Sandbox__LlmGatewayPort</c>: puerto del proxy inverso LLM <c>/llm/**</c> (por defecto 8080).</summary>
     public int LlmGatewayPort { get; set; } = DefaultLlmGatewayPort;
 
@@ -143,6 +150,19 @@ public sealed class SandboxOptions
     internal TimeSpan? MaxLifetimeOverride { get; set; }
 
     internal TimeSpan MaxLifetime => MaxLifetimeOverride ?? TimeSpan.FromMinutes(MaxLifetimeMinutes);
+}
+
+/// <summary>Valores de <see cref="SandboxOptions.GatewayRelay"/>.</summary>
+public enum GatewayRelayMode
+{
+    /// <summary>Relevo solo si el motor es Docker Desktop (o el host es Windows/macOS) y no hay contenedor host.</summary>
+    Auto = 0,
+
+    /// <summary>Relevo siempre que no haya contenedor host.</summary>
+    On = 1,
+
+    /// <summary>Nunca: <c>ExtraHosts gateway:&lt;ip-bridge&gt;</c> (Linux nativo).</summary>
+    Off = 2,
 }
 
 /// <summary>Proveedor ya resuelto por Host para el rol <c>Coder</c> en el Egress Gateway (AD-7).</summary>

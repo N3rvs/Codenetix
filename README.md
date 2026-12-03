@@ -202,6 +202,7 @@ Variables (todas opcionales):
 | `CODENETIX__Sandbox__MaxLifetimeMinutes` | `60` |
 | `CODENETIX__Sandbox__NetworkName` | `codenetix-sandbox` |
 | `CODENETIX__Sandbox__HostContainer` | Auto-detectado en contenedor (`/.dockerenv`); vacío si el host corre fuera de Docker |
+| `CODENETIX__Sandbox__GatewayRelay` | `auto` (también `on` u `off`). Con CodeNetix en el host (fuera de contenedor) sobre Docker Desktop, la IP del bridge pertenece a la VM de Docker y los Sandboxes no llegan al Gateway; CodeNetix arranca entonces un contenedor `codenetix-gateway-relay` (imagen del Sandbox, 64 MiB, 64 procesos, sin root, raíz de solo lectura, sin puertos publicados) que reenvía solo los puertos LLM y proxy a `host.docker.internal` y está en la red interna con el alias `gateway`. `auto` lo usa si `/info` dice Docker Desktop o si CodeNetix corre en Windows/macOS; `on` lo fuerza; `off` usa `ExtraHosts` con la IP del bridge (Linux nativo). Un `HostContainer` (configurado o autodetectado) tiene prioridad. El relevo se reutiliza entre Ejecuciones, se recrea si cambian imagen o puertos y se deja en marcha al apagar (la limpieza de huérfanos no lo toca) |
 | `CODENETIX__Sandbox__LlmGatewayPort` | `8080` |
 | `CODENETIX__Sandbox__ConnectProxyPort` | `8081` |
 | `CODENETIX__Sandbox__AllowedNuGetHosts` | `api.nuget.org:443` (destinos del perfil `dotnet`; también `custom` y mientras el perfil no se ha resuelto) |

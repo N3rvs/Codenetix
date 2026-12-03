@@ -398,6 +398,7 @@ public sealed class SandboxSecurityFireOfflineTests : IAsyncLifetime
 
             var options = new SandboxOptions
             {
+                GatewayRelay = GatewayRelayMode.Off, // Docker falso: se comprueba el camino de ExtraHosts.
                 ConnectProxyPort = proxy.BoundPort,
                 AllowedNuGetHosts = [SandboxOptions.DefaultNuGetHost],
                 Coder = new SandboxCoderEndpoint("Anthropic", "https://api.anthropic.com", RealProviderKey, "claude-sonnet-4-5"),

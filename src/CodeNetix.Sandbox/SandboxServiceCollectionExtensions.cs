@@ -37,6 +37,7 @@ public static class SandboxServiceCollectionExtensions
         services.TryAddSingleton<LlmReverseProxy>();
         services.TryAddSingleton<NuGetConnectProxy>();
         services.AddHostedService(sp => sp.GetRequiredService<NuGetConnectProxy>());
+        services.TryAddSingleton<GatewayRelay>();
         services.TryAddSingleton<ISandboxManager, SandboxManager>();
         services.TryAddSingleton<ISandboxReconciler, SandboxReconciler>();
         services.TryAddSingleton<ISandboxToolsProvisioner, SandboxToolsProvisioner>();

@@ -29,7 +29,8 @@ internal sealed partial class SandboxManager(
     IRepositoryWorkspace workspace,
     IOptions<SandboxOptions> options,
     ILoggerFactory loggerFactory,
-    ISandboxGateway? gateway = null) : ISandboxManager
+    ISandboxGateway? gateway = null,
+    GatewayRelay? relay = null) : ISandboxManager
 {
     public const string RunLabel = "codenetix.run";
 
@@ -59,6 +60,7 @@ internal sealed partial class SandboxManager(
 
     private readonly ISandboxGateway _gateway = gateway ?? new SandboxGatewayRegistry();
     private readonly ILogger<SandboxManager> _logger = loggerFactory.CreateLogger<SandboxManager>();
+    private readonly GatewayRelay _relay = relay ?? new GatewayRelay(docker, loggerFactory.CreateLogger<GatewayRelay>());
 
     internal ISandboxGateway Gateway => _gateway;
 
@@ -339,6 +341,12 @@ internal sealed partial class SandboxManager(
             if (!string.IsNullOrEmpty(hostContainer))
             {
                 await docker.ConnectNetworkAsync(networkName, hostContainer, SandboxOptions.GatewayAlias, cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
+            // Docker Desktop: la IP del bridge es de la VM, no del host; un contenedor relevo hace de gateway.
+            if (await _relay.EnsureAsync(settings, networkName, hostContainerPresent: false, cancellationToken).ConfigureAwait(false))
+            {
                 return null;
             }
 
