@@ -13,7 +13,11 @@ namespace CodeNetix.Sandbox.Gateway;
 /// <summary>
 /// Proxy HTTP <c>CONNECT</c> en <c>:8081</c> (AD-7, FR-27):
 /// <list type="bullet">
-/// <item>solo permite túneles <c>CONNECT &lt;host&gt;:&lt;port&gt;</c> a los destinos en <see cref="SandboxOptions.AllowedNuGetHosts"/>;</item>
+/// <item>solo permite túneles <c>CONNECT &lt;host&gt;:&lt;port&gt;</c> a los destinos del perfil de proyecto de la Ejecución
+/// (historia 9.2): <see cref="SandboxOptions.AllowedNuGetHosts"/> para <c>dotnet</c>, <c>custom</c> o perfil aún sin resolver,
+/// <see cref="SandboxOptions.NodeRegistryHosts"/> para <c>node</c>, <see cref="SandboxOptions.PythonRegistryHosts"/> para
+/// <c>python</c> y <see cref="SandboxOptions.JavaRegistryHosts"/> para <c>java</c> (historia 9.3), más
+/// <see cref="SandboxOptions.ExtraAllowedHosts"/> siempre;</item>
 /// <item>copia ambos sentidos en crudo sin inspeccionar TLS (<c>200 Connection Established</c>, o <c>502 Bad Gateway</c> si el destino no conecta);</item>
 /// <item>rechaza cualquier otro destino o método con <c>403 Forbidden</c>, identifica el <c>runId</c> y emite <see cref="EgressBlocked"/>.</item>
 /// </list>
@@ -24,6 +28,9 @@ public sealed partial class NuGetConnectProxy(
     IOptionsMonitor<SandboxOptions> options,
     ILogger<NuGetConnectProxy> logger) : IHostedService, IAsyncDisposable, IDisposable
 {
+    /// <summary>Variable con la que el operador amplía los destinos permitidos (historia 9.2).</summary>
+    internal const string ExtraAllowedHostsVariable = "CODENETIX__Sandbox__ExtraAllowedHosts";
+
     private const int MaxHeaderBytes = 16 * 1024;
     private static readonly TimeSpan HeaderReadTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan UpstreamConnectTimeout = TimeSpan.FromSeconds(15);
@@ -195,6 +202,33 @@ public sealed partial class NuGetConnectProxy(
         }
     }
 
+    /// <summary>Perfil de proyecto de la Ejecución que abre el túnel, o <c>null</c> si no se conoce (se aplica NuGet).</summary>
+    private ProjectProfileKind? ResolveProfile(Guid? runId) =>
+        gateway is SandboxGatewayRegistry registry && runId is { } id ? registry.GetProjectProfile(id) : null;
+
+    /// <summary>¿Está <paramref name="normalizedTarget"/> abierto temporalmente solo para esta Ejecución (Gradle Wrapper)?</summary>
+    private bool IsTemporarilyAllowedForRun(Guid? runId, string normalizedTarget) =>
+        gateway is SandboxGatewayRegistry registry && runId is { } id && registry.IsTemporarilyAllowed(id, normalizedTarget);
+
+    /// <summary>
+    /// Destinos por perfil (historias 9.2 y 9.3): <c>node</c> → registros de npm y yarn; <c>python</c> → PyPI;
+    /// <c>java</c> → Maven Central, Gradle y la descarga del wrapper; <c>dotnet</c>, <c>custom</c> o sin perfil →
+    /// <see cref="SandboxOptions.AllowedNuGetHosts"/>. Más <see cref="SandboxOptions.ExtraAllowedHosts"/> en todos los casos.
+    /// </summary>
+    internal static bool IsAllowedForProfile(string normalizedTarget, ProjectProfileKind? profile, SandboxOptions settings)
+    {
+        IList<string>? profileHosts = profile switch
+        {
+            ProjectProfileKind.Node => [.. SandboxOptions.NodeRegistryHosts],
+            ProjectProfileKind.Python => [.. SandboxOptions.PythonRegistryHosts],
+            ProjectProfileKind.Java => [.. SandboxOptions.JavaRegistryHosts],
+            _ => settings.AllowedNuGetHosts,
+        };
+
+        return IsAllowedHost(normalizedTarget, profileHosts)
+            || (settings.ExtraAllowedHosts is { Count: > 0 } extra && IsAllowedHost(normalizedTarget, extra));
+    }
+
     internal static bool IsAllowedHost(string normalizedTarget, IList<string>? allowedHosts)
     {
         if (allowedHosts is null)
@@ -332,19 +366,35 @@ public sealed partial class NuGetConnectProxy(
 
             if (!string.Equals(method, "CONNECT", StringComparison.OrdinalIgnoreCase))
             {
+                // HTTP sin cifrar (p. ej. un repositorio http://): también se anota antes de responder.
+                var blockedTarget = ExtractNonConnectTarget(rawTarget, hostHeader);
+                RememberBlockedTarget(proxyAuthorization, remoteIp, blockedTarget.Contains(':', StringComparison.Ordinal) ? blockedTarget : blockedTarget + ":80");
                 await clientStream.WriteAsync(ForbiddenResponse, stoppingToken).ConfigureAwait(false);
                 await clientStream.FlushAsync(stoppingToken).ConfigureAwait(false);
-                var blockedTarget = ExtractNonConnectTarget(rawTarget, hostHeader);
                 await RecordBlockedAsync(proxyAuthorization, remoteIp, blockedTarget, $"método HTTP '{method}' no permitido en el proxy CONNECT").ConfigureAwait(false);
                 return;
             }
 
+            var runId = gateway.ResolveRunId(proxyAuthorization, remoteIp);
+            var profile = ResolveProfile(runId);
             if (!TryParseHostPort(rawTarget, out var targetHost, out var targetPort, out var normalizedTarget)
-                || !(IsAllowedHost(normalizedTarget, options.CurrentValue.AllowedNuGetHosts) || IsTemporarilyAllowed(normalizedTarget)))
+                || !(IsAllowedForProfile(normalizedTarget, profile, options.CurrentValue)
+                    || IsTemporarilyAllowed(normalizedTarget)
+                    || IsTemporarilyAllowedForRun(runId, normalizedTarget)))
             {
+                // Historia 9.3: se anota antes de responder, para que el ejecutor de pruebas ya lo vea cuando la
+                // herramienta (pip, mvn…) termine por el 403 y pueda citar el host en el informe.
+                RememberBlockedTarget(proxyAuthorization, remoteIp, rawTarget);
                 await clientStream.WriteAsync(ForbiddenResponse, stoppingToken).ConfigureAwait(false);
                 await clientStream.FlushAsync(stoppingToken).ConfigureAwait(false);
-                await RecordBlockedAsync(proxyAuthorization, remoteIp, rawTarget, $"destino '{rawTarget}' no está en la lista permitida de NuGet").ConfigureAwait(false);
+                var list = profile is null or ProjectProfileKind.Dotnet or ProjectProfileKind.Custom
+                    ? "la lista permitida de NuGet"
+                    : $"la lista permitida del perfil {profile.Value.ToString().ToLowerInvariant()}";
+                await RecordBlockedAsync(
+                    proxyAuthorization,
+                    remoteIp,
+                    rawTarget,
+                    $"destino '{rawTarget}' no está en {list}; si el proyecto lo necesita, comprueba que es un registro legítimo antes de añadirlo a {ExtraAllowedHostsVariable}").ConfigureAwait(false);
                 return;
             }
 
@@ -400,6 +450,15 @@ public sealed partial class NuGetConnectProxy(
             catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
             {
             }
+        }
+    }
+
+    /// <summary>Anota un destino <c>CONNECT</c> bloqueado en la sesión de la Ejecución (lo cita el informe de pruebas).</summary>
+    private void RememberBlockedTarget(string? proxyAuthorization, string? remoteIp, string target)
+    {
+        if (gateway is SandboxGatewayRegistry registry && gateway.ResolveRunId(proxyAuthorization, remoteIp) is { } runId)
+        {
+            registry.RecordBlockedTarget(runId, target);
         }
     }
 

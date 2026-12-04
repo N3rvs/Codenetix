@@ -17,7 +17,7 @@ internal static class NotAutomatableComment
     {
         NotAutomatableCategory.MissingInformation => "falta información",
         NotAutomatableCategory.TooLarge => "cambio demasiado grande",
-        NotAutomatableCategory.OutOfScope => "fuera del alcance (.NET)",
+        NotAutomatableCategory.OutOfScope => "fuera del alcance",
         _ => throw new ArgumentOutOfRangeException(nameof(category), category, "Categoría desconocida."),
     };
 

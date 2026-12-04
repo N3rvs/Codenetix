@@ -159,7 +159,7 @@ public sealed class EarlyRejectionTests : IDisposable
 
         Assert.Equal("NotAutomatable", run.FailureReason);
         var comment = Assert.Single(factory.GitHub!.CommentsOn("o", "r", run.Number)).Body;
-        Assert.Contains("fuera del alcance (.NET)", comment, StringComparison.Ordinal);
+        Assert.Contains("fuera del alcance", comment, StringComparison.Ordinal);
         Assert.DoesNotContain("@admin", comment, StringComparison.Ordinal);
         Assert.Contains("@​admin", comment, StringComparison.Ordinal);
         Assert.DoesNotContain("<img", comment, StringComparison.Ordinal);
@@ -414,7 +414,7 @@ public sealed class EarlyRejectionTests : IDisposable
     [Theory]
     [InlineData(NotAutomatableCategory.MissingInformation, "falta información")]
     [InlineData(NotAutomatableCategory.TooLarge, "cambio demasiado grande")]
-    [InlineData(NotAutomatableCategory.OutOfScope, "fuera del alcance (.NET)")]
+    [InlineData(NotAutomatableCategory.OutOfScope, "fuera del alcance")]
     public void Comment_body_has_title_translated_category_explanation_and_short_id(NotAutomatableCategory category, string label)
     {
         var body = NotAutomatableComment.Build("abcd1234", category, "Línea uno.\nLínea dos.");

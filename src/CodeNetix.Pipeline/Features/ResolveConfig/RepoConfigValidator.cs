@@ -17,7 +17,19 @@ internal sealed record RepoConfigFile(
     [property: JsonPropertyName("max_review_rounds")] int? MaxReviewRounds,
     [property: JsonPropertyName("max_coding_attempts")] int? MaxCodingAttempts,
     [property: JsonPropertyName("budget_usd")] decimal? BudgetUsd,
-    [property: JsonPropertyName("models")] RepoConfigModels? Models);
+    [property: JsonPropertyName("models")] RepoConfigModels? Models,
+    [property: JsonPropertyName("project")] RepoConfigProject? Project = null);
+
+/// <summary>Sección <c>project</c> (historia 9.2): perfil, carpeta y comandos de instalación, compilación y pruebas.</summary>
+internal sealed record RepoConfigProject(
+    [property: JsonPropertyName("profile")] string? Profile,
+    [property: JsonPropertyName("workdir")] string? Workdir,
+    [property: JsonPropertyName("install")] string? Install,
+    [property: JsonPropertyName("build")] string? Build,
+    [property: JsonPropertyName("test")] string? Test,
+    [property: JsonPropertyName("test_results")] string? TestResults,
+    [property: JsonPropertyName("test_format")] string? TestFormat,
+    [property: JsonPropertyName("timeout_minutes")] int? TimeoutMinutes);
 
 internal sealed record RepoConfigModels(
     [property: JsonPropertyName("analyst")] string? Analyst,
@@ -92,7 +104,23 @@ internal static class RepoConfigValidator
             }
 
             var config = instance.RootElement.Deserialize<RepoConfigFile>(Json);
-            return config is null ? Fail("el archivo está vacío") : new RepoConfigValidation(config, null);
+            if (config is null)
+            {
+                return Fail("el archivo está vacío");
+            }
+
+            // Red de seguridad además del patrón del esquema: workdir siempre relativa y dentro del repositorio.
+            if (config.Project?.Workdir is { } workdir && !IsSafeWorkdir(workdir))
+            {
+                return Fail("$.project.workdir: debe ser una ruta relativa dentro del repositorio, sin '..'");
+            }
+
+            if (config.Project?.TestResults is { } testResults && !IsSafeWorkdir(testResults))
+            {
+                return Fail(TestResultsRule);
+            }
+
+            return new RepoConfigValidation(config, null);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {
@@ -102,6 +130,28 @@ internal static class RepoConfigValidator
     }
 
     private static RepoConfigValidation Fail(string message) => new(null, $"{FileName}: {message}");
+
+    private const string TestResultsRule =
+        "$.project.test_results: debe ser relativo a workdir o empezar por $CODENETIX_RESULTS, sin rutas absolutas ni '..'";
+
+    /// <summary>
+    /// <c>project.workdir</c>: relativa (sin <c>/</c>, <c>\</c> ni unidad al principio), sin segmentos <c>..</c> y sin
+    /// caracteres de control.
+    /// </summary>
+    internal static bool IsSafeWorkdir(string workdir)
+    {
+        if (string.IsNullOrWhiteSpace(workdir) || workdir[0] is '/' or '\\' || (workdir.Length >= 2 && workdir[1] == ':'))
+        {
+            return false;
+        }
+
+        if (workdir.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        return !workdir.Split('/', '\\').Any(segment => segment == "..");
+    }
 
     private static JsonSchema LoadSchema()
     {
@@ -543,13 +593,19 @@ internal static class RepoConfigValidator
             "" or "$false" or "false" when location.Contains("additionalProperties", StringComparison.Ordinal) => "clave no admitida",
             "const" when location.Contains("/version", StringComparison.Ordinal) => "la versión debe ser 1",
             "const" => "valor no admitido",
+            "enum" when location.Contains("/profile", StringComparison.Ordinal) => "valor no admitido (se admite dotnet, node, python, java o custom)",
+            "enum" when location.Contains("/test_format", StringComparison.Ordinal) => "valor no admitido (se admite junit, trx o jest-json)",
             "enum" => "valor no admitido (se admite security, quality o tests)",
             "type" => "tipo no válido: " + ExpectedType(message),
+            "minimum" or "maximum" when location.Contains("/timeout_minutes", StringComparison.Ordinal) => "fuera de rango: debe ser un entero entre 1 y 30",
             "minimum" or "maximum" => "fuera de rango: debe ser un entero entre 1 y 5",
             "exclusiveMinimum" => "debe ser mayor que 0",
             "minItems" => "no puede estar vacío",
             "uniqueItems" => "tiene elementos repetidos",
             "minLength" => "no puede estar vacío",
+            "maxLength" => "es demasiado largo",
+            "pattern" when location.Contains("/workdir", StringComparison.Ordinal) => "debe ser una ruta relativa dentro del repositorio, sin '..'",
+            "pattern" when location.Contains("/test_results", StringComparison.Ordinal) => TestResultsRule["$.project.test_results: ".Length..],
             _ => message,
         };
     }

@@ -341,6 +341,8 @@ public sealed class ReviewerTests : IDisposable
             ["CODENETIX:Agents:Reviewers:Security:Model"] = "qwen2.5-coder:32b",
             ["CODENETIX:Agents:Reviewers:Quality:Provider"] = "Anthropic",
             ["CODENETIX:Agents:Reviewers:Quality:Model"] = "claude-opus-4",
+            // Salida estructurada activada a mano (por defecto Anthropic recibe el esquema en el prompt).
+            ["CODENETIX:Providers:Anthropic:StructuredOutput"] = "true",
             // Tests no tiene override → usa el general de Reviewers o Analyst (Anthropic / claude-sonnet-5-5).
         };
 
@@ -428,6 +430,48 @@ public sealed class ReviewerTests : IDisposable
     }
 
     [Fact]
+    public async Task ComputeDiffAsync_excludes_untracked_maven_and_gradle_outputs_but_keeps_tracked_build_sources()
+    {
+        using var repos = new LocalGitRepos();
+        repos.Create("o", "jvm", new Dictionary<string, string>
+        {
+            ["README.md"] = "# jvm\n",
+            ["build/release.sh"] = "echo release\n",
+        });
+        var workspace = new RepositoryWorkspace(
+            Options.Create(new GitHubOptions
+            {
+                CloneBaseUrl = repos.BaseUrl,
+                WorkspacesDirectory = Path.Combine(_root, "ws-jvm-outputs"),
+            }),
+            NullLogger<RepositoryWorkspace>.Instance);
+
+        var runId = Guid.CreateVersion7();
+        var prepared = await workspace.PrepareAsync(runId, "o", "jvm", Ct);
+
+        await using var tar = new MemoryStream();
+        await WriteTarAsync(tar,
+        [
+            ("workspace/README.md", "# jvm\n"),
+            ("workspace/build/release.sh", "echo release v2\n"),
+            ("workspace/build/new-step.sh", "echo nuevo\n"),
+            ("workspace/target/classes/demo/Calc.class", "class"),
+            ("workspace/svc/target/surefire-reports/TEST-x.xml", "<testsuite/>"),
+            ("workspace/svc/build/libs/app.jar", "jar"),
+            ("workspace/svc/.gradle/8.14/checksums/checksums.lock", "lock"),
+            ("workspace/svc/src/main/java/demo/Calc.java", "class Calc {}\n"),
+            ("workspace/docs/build", "un archivo llamado build\n"),
+        ], Ct);
+        tar.Position = 0;
+
+        var diff = await workspace.ComputeDiffAsync(runId, tar, prepared.BaseSha, Ct);
+
+        Assert.Equal(
+            ["build/new-step.sh", "build/release.sh", "docs/build", "svc/src/main/java/demo/Calc.java"],
+            diff.ChangedFiles.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ComputeDiffAsync_rejects_path_traversal_in_sandbox_tar()
     {
         var workspacesDir = Path.Combine(_root, "ws-traversal-test");
@@ -456,7 +500,17 @@ public sealed class ReviewerTests : IDisposable
         await using var engine = await FakeDockerEngine.StartAsync();
         await using var expectedTar = new MemoryStream();
         await WriteTarAsync(expectedTar, [("workspace/hello.txt", "world")], Ct);
-        engine.GetArchiveBytes = expectedTar.ToArray();
+
+        // Historia 9.2: el tar se genera en /tmp dentro del Sandbox y Docker lo devuelve envuelto en otro tar.
+        await using var wrapped = new MemoryStream();
+        await using (var writer = new System.Formats.Tar.TarWriter(wrapped, System.Formats.Tar.TarEntryFormat.Pax, leaveOpen: true))
+        {
+            await writer.WriteEntryAsync(
+                new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, "codenetix-export.tar") { DataStream = new MemoryStream(expectedTar.ToArray()) },
+                Ct);
+        }
+
+        engine.GetArchiveBytes = wrapped.ToArray();
 
         using var docker = new DockerClient(DockerEndpoint.Parse(engine.Endpoint));
         await using var session = new SandboxSession(
@@ -472,11 +526,11 @@ public sealed class ReviewerTests : IDisposable
         await using var exported = new MemoryStream();
         await session.ExportWorkspaceAsync(exported, Ct);
 
-        Assert.Equal(engine.GetArchiveBytes, exported.ToArray());
+        Assert.Equal(expectedTar.ToArray(), exported.ToArray());
         Assert.Contains(engine.Requests, r =>
             r.Method == "GET"
             && r.Route == $"/containers/{FakeDockerEngine.ContainerId}/archive"
-            && r.Query.Contains("path=%2Fworkspace", StringComparison.OrdinalIgnoreCase));
+            && r.Query.Contains("path=%2Fworkspace%2F.codenetix-export-", StringComparison.OrdinalIgnoreCase));
     }
 
     // --- 7. Consulta por API antes de la revisión devuelve lista vacía de verdicts ---

@@ -105,6 +105,14 @@ internal sealed class DockerClient : IDisposable
         }
     }
 
+    /// <summary><c>GET /info</c>: datos del motor (<c>OperatingSystem</c>, <c>Name</c>…).</summary>
+    public async Task<JsonDocument> GetInfoAsync(CancellationToken cancellationToken)
+    {
+        using var response = await SendVersionedAsync(HttpMethod.Get, "/info", null, DefaultRequestTimeout, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
+        return await ReadJsonAsync(response, cancellationToken).ConfigureAwait(false);
+    }
+
     // --- Imágenes ---------------------------------------------------------------------------
 
     public async Task<bool> ImageExistsAsync(string image, CancellationToken cancellationToken)
@@ -444,6 +452,50 @@ internal sealed class DockerClient : IDisposable
 
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadJsonAsync(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Tope de bytes que se leen de los registros de un contenedor (las últimas líneas pueden ser enormes).</summary>
+    public const int MaxLogBytes = 256 * 1024;
+
+    /// <summary>
+    /// <c>GET /containers/{id}/logs?stdout=1&amp;stderr=1&amp;tail=N</c>: las últimas <paramref name="tail"/> líneas ya
+    /// demultiplexadas (sin las cabeceras de 8 bytes). <c>null</c> si el contenedor no existe.
+    /// </summary>
+    public async Task<string?> GetContainerLogsTailAsync(string id, int tail, CancellationToken cancellationToken)
+    {
+        var prefix = await GetApiPrefixAsync(cancellationToken).ConfigureAwait(false);
+        var path = $"{prefix}/containers/{EscapeName(id)}/logs?stdout=1&stderr=1&tail={tail.ToString(CultureInfo.InvariantCulture)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(DefaultRequestTimeout);
+        try
+        {
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutSource.Token).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return null;
+            }
+
+            await EnsureSuccessAsync(response, timeoutSource.Token).ConfigureAwait(false);
+            var stream = await response.Content.ReadAsStreamAsync(timeoutSource.Token).ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                using var buffer = new MemoryStream();
+                var chunk = new byte[16384];
+                int read;
+                while (buffer.Length < MaxLogBytes
+                    && (read = await stream.ReadAsync(chunk, timeoutSource.Token).ConfigureAwait(false)) > 0)
+                {
+                    buffer.Write(chunk, 0, read);
+                }
+
+                return DockerLogDemux.Tail(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), tail);
+            }
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Docker no ha respondido a GET {path} en {DefaultRequestTimeout.TotalSeconds:0} s", ex);
+        }
     }
 
     // --- Exec -------------------------------------------------------------------------------

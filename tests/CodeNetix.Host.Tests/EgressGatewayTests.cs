@@ -475,6 +475,28 @@ public sealed class EgressGatewayTests : IDisposable
             var methodBlocked = await WaitForEventCountAsync(sink, 2);
             var methodEvent = Assert.IsType<EgressBlocked>(methodBlocked.Payload);
             Assert.Equal("api.nuget.org", methodEvent.Target);
+
+            // Historia 9.3: los dos bloqueos (CONNECT y HTTP plano) quedan anotados para el aviso del informe.
+            Assert.Equal(["example.com:443", "api.nuget.org:80"], registry.TakeBlockedTargets(runId));
+
+            // 5) Apertura temporal para la Ejecución (descarga del Gradle Wrapper): solo mientras dura el permiso.
+            async Task<string> ConnectStatusAsync(string target)
+            {
+                using var client = new TcpClient();
+                await client.ConnectAsync(IPAddress.Loopback, proxy.BoundPort, Ct);
+                await using var stream = client.GetStream();
+                await SendRawAsync(stream, $"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+                return await ReadHeadersAsync(stream);
+            }
+
+            Assert.StartsWith("HTTP/1.1 403", await ConnectStatusAsync("localhost:1"), StringComparison.Ordinal);
+            using (registry.AllowTemporarily(runId, ["LOCALHOST:1"]))
+            {
+                // Permitido: el proxy intenta conectar y el puerto 1 no responde (502, no 403).
+                Assert.StartsWith("HTTP/1.1 502", await ConnectStatusAsync("localhost:1"), StringComparison.Ordinal);
+            }
+
+            Assert.StartsWith("HTTP/1.1 403", await ConnectStatusAsync("localhost:1"), StringComparison.Ordinal);
         }
         finally
         {

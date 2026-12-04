@@ -40,12 +40,18 @@ internal sealed class AdminTokenMiddleware(RequestDelegate next, AdminTokenStore
         }
 
         var isAnonymousHealth = (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
-            && IsHealthPath(path.Value);
-        return !isAnonymousHealth;
+            && IsPath(path.Value, GetHealthEndpoint.Route);
+
+        // Historia 9.1: las dos vueltas desde GitHub llegan del navegador sin admin-token; las protege el state de un
+        // solo uso (callback) y la comprobación con JWT (installed). Solo GET y solo esas dos rutas exactas.
+        var isGitHubReturn = HttpMethods.IsGet(request.Method)
+            && (IsPath(path.Value, Configuration.GitHubConnectionService.CallbackRoute)
+                || IsPath(path.Value, Configuration.GitHubConnectionService.InstalledRoute));
+        return !isAnonymousHealth && !isGitHubReturn;
     }
 
-    /// <summary><c>/api/health</c> con, como mucho, una barra final (sin distinguir mayúsculas).</summary>
-    private static bool IsHealthPath(string? path)
+    /// <summary><paramref name="route"/> con, como mucho, una barra final (sin distinguir mayúsculas).</summary>
+    private static bool IsPath(string? path, string route)
     {
         if (path is null)
         {
@@ -53,7 +59,7 @@ internal sealed class AdminTokenMiddleware(RequestDelegate next, AdminTokenStore
         }
 
         var trimmed = path.EndsWith('/') ? path[..^1] : path;
-        return string.Equals(trimmed, GetHealthEndpoint.Route, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(trimmed, route, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool IsAuthorized(HttpRequest request, string? expectedToken)

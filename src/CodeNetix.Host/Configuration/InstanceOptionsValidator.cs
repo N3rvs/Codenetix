@@ -9,6 +9,9 @@ internal static class InstanceOptionsValidator
     public const string MissingGitHubToken =
         "Falta el token de GitHub: pégalo en Configuración del Panel o define la variable CODENETIX__GitHub__Token.";
 
+    public const string MissingGitHubAppInstallation =
+        "La app de GitHub está conectada, pero aún no está instalada en ninguna cuenta: pulsa «Elegir repos» en Configuración del Panel.";
+
     public const string MissingProviderApiKey =
         "Falta la key de al menos un Proveedor: pégala en Configuración del Panel o define la variable CODENETIX__Providers__<Nombre>__ApiKey (por ejemplo, CODENETIX__Providers__Anthropic__ApiKey).";
 
@@ -83,6 +86,15 @@ internal static class InstanceOptionsValidator
     public const string InvalidSentryBaseUrl =
         "CODENETIX__Sentry__BaseUrl debe ser una URL http(s) absoluta sin credenciales, query ni fragmento (por defecto https://sentry.io).";
 
+    public const string InvalidCiWatchInterval =
+        "CODENETIX__CiWatch__IntervalSeconds debe ser un entero entre 60 y 86400 (por defecto 300).";
+
+    public const string InvalidCiWatchDailyLimit =
+        "CODENETIX__CiWatch__DailyLimitPerRepo debe ser un entero entre 1 y 1000 (por defecto 3).";
+
+    public const string InvalidCiWatchEvents =
+        "CODENETIX__CiWatch__Events debe contener al menos un nombre de evento válido de GitHub Actions (por defecto push,schedule,workflow_dispatch).";
+
     public static string InvalidSentryProjectRepository(string slug) =>
         $"CODENETIX__Sentry__Projects__{slug} debe ser un repositorio owner/repo.";
 
@@ -94,7 +106,15 @@ internal static class InstanceOptionsValidator
 
         if (string.IsNullOrWhiteSpace(options.GitHub?.Token))
         {
-            reasons.Add(MissingGitHubToken);
+            switch (options.GitHub?.AppState ?? GitHubAppSetupState.None)
+            {
+                case GitHubAppSetupState.None:
+                    reasons.Add(MissingGitHubToken);
+                    break;
+                case GitHubAppSetupState.Pending:
+                    reasons.Add(MissingGitHubAppInstallation);
+                    break;
+            }
         }
 
         if (options.Providers is null || !options.Providers.Values.Any(p => !string.IsNullOrWhiteSpace(p?.ApiKey)))
@@ -202,6 +222,7 @@ internal static class InstanceOptionsValidator
         ValidatePolling(options.Polling ?? new PollingInstanceOptions(), reasons);
         ValidateWebhook(options.GitHub ?? new GitHubInstanceOptions(), reasons);
         ValidateSentry(options.Sentry ?? new SentryInstanceOptions(), reasons);
+        ValidateCiWatch(options.CiWatch ?? new CiWatchInstanceOptions(), reasons);
 
         return reasons;
     }
@@ -306,6 +327,26 @@ internal static class InstanceOptionsValidator
         if (polling.IntervalSeconds is < PollingInstanceOptions.MinIntervalSeconds or > PollingInstanceOptions.MaxIntervalSeconds)
         {
             reasons.Add(InvalidPollingInterval);
+        }
+    }
+
+    private static void ValidateCiWatch(CiWatchInstanceOptions ciWatch, List<string> reasons)
+    {
+        if (ciWatch.IntervalSeconds is < CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.MinIntervalSeconds
+            or > CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.MaxIntervalSeconds)
+        {
+            reasons.Add(InvalidCiWatchInterval);
+        }
+
+        if (ciWatch.DailyLimitPerRepo is < 1 or > CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.MaxDailyLimitPerRepo)
+        {
+            reasons.Add(InvalidCiWatchDailyLimit);
+        }
+
+        var events = ciWatch.Events ?? [];
+        if (events.Count == 0 || events.Any(e => !CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.IsAllowedEventName(e)))
+        {
+            reasons.Add(InvalidCiWatchEvents);
         }
     }
 

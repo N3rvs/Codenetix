@@ -29,6 +29,12 @@ public sealed record PolicyInput(
     int Round,
     int MaxMinorDiffLines = PolicyInput.DefaultMaxMinorDiffLines)
 {
+    /// <summary>
+    /// <c>true</c> si las pruebas no se pudieron contar (perfil sin informe, historia 9.2): evidencia débil, el cambio
+    /// nunca es <see cref="RiskClass.Minor"/>.
+    /// </summary>
+    public bool TestsUncounted { get; init; }
+
     /// <summary>Umbral por defecto de líneas cambiadas para clasificar como <see cref="RiskClass.Minor"/> (FR-18).</summary>
     public const int DefaultMaxMinorDiffLines = 400;
 }

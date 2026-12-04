@@ -306,7 +306,8 @@ public sealed class SandboxIntegrationTests(SandboxDockerFixture fixture) : IAsy
         var runId = Guid.CreateVersion7();
         await workspace.PrepareAsync(runId, Owner, repo, Ct);
 
-        var options = new SandboxOptions { Image = image ?? Image, DockerEndpoint = Endpoint, MaxLifetimeOverride = lifetime };
+        // Estas pruebas no necesitan el Gateway: sin el relevo no dejan un contenedor de larga vida en Docker Desktop.
+        var options = new SandboxOptions { Image = image ?? Image, DockerEndpoint = Endpoint, MaxLifetimeOverride = lifetime, GatewayRelay = GatewayRelayMode.Off };
         options.ExtraLabels[TestLabel] = _marker;
         return (new SandboxManager(Docker, workspace, Options.Create(options), NullLoggerFactory.Instance), runId);
     }

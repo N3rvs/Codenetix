@@ -31,3 +31,6 @@ Thumbs.db
 # Herramientas de planificación y agentes (solo en local)
 _bmad/
 .claude/
+
+# Memoria local de las mesas redondas
+_bmad-output/party-mode/

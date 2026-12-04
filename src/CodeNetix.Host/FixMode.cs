@@ -383,8 +383,17 @@ internal static class FixMode
             case "SentryContextAttached":
                 return $"[{seq}] SentryContextAttached incidencia {GetString(item, "sentryIssueId")}: {GetNumber(item, "frames")} marco(s), {GetNumber(item, "breadcrumbs")} miga(s)";
 
+            case "ProjectProfileResolved":
+                return $"[{seq}] ProjectProfileResolved {GetString(item, "profile")} ({GetString(item, "origin")}): {GetString(item, "test")}";
+
             case "SentryContextUnavailable":
                 return $"[{seq}] SentryContextUnavailable {GetString(item, "reason")}";
+
+            case "CiFailureContextAttached":
+                return $"[{seq}] CiFailureContextAttached {GetString(item, "workflow")} (run {GetNumber(item, "workflowRunId")}): {GetNumber(item, "jobs")} trabajo(s), {GetNumber(item, "characters")} caracteres";
+
+            case "CiFailureContextUnavailable":
+                return $"[{seq}] CiFailureContextUnavailable {GetString(item, "reason")}";
 
             case "VerdictRecorded":
                 return $"[{seq}] VerdictRecorded ronda {GetNumber(item, "round")} {GetString(item, "reviewer")} → {GetString(item, "decision")} ({GetNumber(item, "findingCount")} hallazgo(s))";

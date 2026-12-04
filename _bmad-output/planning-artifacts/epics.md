@@ -131,6 +131,10 @@ Las issues etiquetadas y los errores de Sentry llegan solos, sin lanzar nada a m
 Quien no es DevOps configura y mantiene CodeNetix desde el Panel, sin variables de entorno ni reinicios, sin perder la seguridad de los secretos.
 **FRs cubiertos:** FR2 (ampliado: claves también desde el Panel), FR4 · **Prioridad:** P1
 
+### Épica 9: Fábrica fácil y abierta
+Cualquiera conecta su GitHub, elige los repos y lanza trabajo sin tokens ni consola. Más adelante, la fábrica se abre a otros lenguajes además de .NET.
+**FRs cubiertos:** FR2 (ampliado: GitHub App propia de la instancia), FR4, FR5 (ampliado: elegir la issue desde el Panel) · **Prioridad:** P1
+
 ## Epic 1: Instalar y obtener una Spec
 
 El usuario arranca CodeNetix con un único comando, lanza `codenetix fix <issue>` y obtiene una Spec técnica de su issue, con configuración segura, modo diagnóstico y control de quién puede activarlo.
@@ -800,3 +804,47 @@ para empezar a usar CodeNetix (y renovar las claves) sin variables de entorno ni
 **Y** una clave definida por variable de entorno o por el archivo de instancia tiene prioridad y aparece como de solo lectura
 **Y** el botón "Configuración" permite rotarlas después; las Ejecuciones nuevas, GitHub y el Egress Gateway usan la clave nueva
 **Y** las claves nunca se devuelven por la API, ni aparecen en logs ni en `RunEvent`; los endpoints exigen `admin-token` y solo existen en `:5000` (FR4, AD-13, AD-17)
+
+## Epic 9: Fábrica fácil y abierta
+
+Cualquiera conecta su GitHub, elige los repos y lanza trabajo sin tokens ni consola. Más adelante, la fábrica se abre a otros lenguajes además de .NET.
+
+### Story 9.1: Conectar con GitHub y elegir repos desde el Panel
+
+Como usuario (o administrador de una organización) que no quiere crear tokens a mano,
+quiero conectar CodeNetix con GitHub con un clic, elegir los repos con casillas y lanzar trabajo eligiendo una issue,
+para empezar sin tokens personales, sin consola y con una credencial que controla la organización.
+
+**Criterios de aceptación:**
+
+**Dado** una instancia sin credenciales de GitHub
+**Cuando** el usuario pulsa "Conectar con GitHub" (opcionalmente, en una organización) y confirma en GitHub
+**Entonces** la instancia registra su propia GitHub App con el *manifest flow* (sin servidor central), guarda sus credenciales cifradas en `/data` y lleva al usuario a la pantalla de GitHub para elegir los repos (FR2)
+**Y** el intercambio solo ocurre con un `state` válido, de un solo uso y de menos de 60 minutos; si no, se vuelve al Panel con un mensaje claro en español y no se guarda nada
+**Y** al volver de la instalación (comprobada con JWT), la instancia pasa de `Diagnostic` a `Ready` sin reiniciar
+**Y** CodeNetix trabaja con tokens de instalación de una hora que se renuevan solos (un solo token aunque lleguen peticiones a la vez) y las PRs las firma `<slug>[bot]`
+**Y** un repo cuyo dueño no tiene la app instalada falla con "La app de GitHub no tiene acceso a owner/repo: añádelo desde «Elegir repos»"
+**Y** `CODENETIX__GitHub__Token` tiene prioridad sobre la app, la app sobre el token guardado en el Panel y este sobre `GH_TOKEN`/`GITHUB_TOKEN` del equipo; el Panel dice cuál manda
+**Y** en "Lanzar trabajo", la pestaña "Mis repos" muestra un selector de repo con búsqueda, sus issues abiertas (sin PRs) y un botón "Arreglar" en cada una; "Pegar enlace" sigue disponible
+**Y** la `pem`, el `client_secret`, el `webhook_secret` y los tokens de instalación nunca se devuelven ni aparecen en logs; solo las dos rutas de vuelta desde GitHub funcionan sin `admin-token` (FR4, AD-13, AD-17)
+
+### Story 9.2: Cualquier proyecto — perfiles de instalación y pruebas
+
+Como usuario con repos en TypeScript, Python, Java o .NET,
+quiero que CodeNetix sepa instalar, compilar y probar mi proyecto (detectándolo o leyendo `codenetix.yml`),
+para usar la fábrica con cualquier lenguaje y sin que tests que ya fallaban bloqueen el trabajo.
+
+**Criterios de aceptación:**
+
+**Dado** un repo .NET sin configuración
+**Cuando** se lanza una Ejecución
+**Entonces** el perfil `dotnet` se detecta y se ejecutan exactamente los mismos `dotnet build`/`dotnet test` con TRX de siempre
+**Y** un repo con `package.json` se detecta como `node`: instala según el lockfile (`npm ci`, `corepack pnpm install --frozen-lockfile`, `corepack yarn install`) y prueba con Vitest (JUnit) o Jest (JSON), o con `npm test` sin informe
+**Y** la sección opcional `project` de `codenetix.yml` (`profile`, `workdir`, `install`, `build`, `test`, `test_results`, `test_format`, `timeout_minutes`) manda sobre la detección; un valor inválido (p. ej. `workdir` con `..`) falla con un mensaje claro sin ejecutar nada
+**Y** los comandos se ejecutan solo dentro del Sandbox con `sh -c`, en `workdir` y como `sandbox`, con `$CODENETIX_RESULTS` como carpeta vacía de informes
+**Y** se leen JUnit XML (Surefire, Gradle, pytest, Vitest), TRX y Jest JSON sin DTD ni entidades externas, con un máximo de 200 archivos de 20 MB
+**Y** la línea base guarda el resultado de cada test: solo bloquea un test que pasaba (o es nuevo) y ahora falla; los fallos previos aparecen en la PR sin bloquear
+**Y** sin informe decide el código de salida y la PR y el Panel dicen que no se pudieron contar las pruebas (siempre "Requiere atención")
+**Y** si nada encaja la Ejecución falla antes de programar con "No sé cómo probar este proyecto: añade `project.test` en codenetix.yml", y un proyecto Python o Java falla con "la imagen del Sandbox aún no trae sus herramientas"
+**Y** la salida de red del Sandbox es por perfil (NuGet para `dotnet`; `registry.npmjs.org`, `registry.yarnpkg.com` y `repo.yarnpkg.com` para `node`) más `CODENETIX__Sandbox__ExtraAllowedHosts` del operador; el repo nunca la amplía
+**Y** el Programador recibe el perfil y los comandos, y el evento `ProjectProfileResolved` muestra en el Panel el perfil, su origen y los comandos

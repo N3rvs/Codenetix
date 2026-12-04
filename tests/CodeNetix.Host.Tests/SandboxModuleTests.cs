@@ -742,6 +742,9 @@ public sealed class SandboxModuleTests : IAsyncLifetime
         var workspace = CreateWorkspace();
         var runId = Guid.CreateVersion7();
         await workspace.PrepareAsync(runId, Owner, repo, Ct);
+
+        // Estas pruebas comprueban el camino de ExtraHosts (Linux nativo) sobre el Docker falso en cualquier sistema.
+        options.GatewayRelay = GatewayRelayMode.Off;
         return (new SandboxManager(_docker, workspace, Options.Create(options), NullLoggerFactory.Instance, gateway), runId, workspace);
     }
 

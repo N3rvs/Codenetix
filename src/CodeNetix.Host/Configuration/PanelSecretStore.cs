@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CodeNetix.GitHub;
 using CodeNetix.Host.Secrets;
 using CodeNetix.Persistence;
 using Microsoft.Extensions.Options;
@@ -32,6 +33,12 @@ internal enum SecretSource
 
     /// <summary>Guardada (cifrada) desde el Panel.</summary>
     Panel,
+
+    /// <summary>
+    /// Variable estándar del equipo (<c>ANTHROPIC_API_KEY</c>, <c>OPENAI_API_KEY</c>, <c>GH_TOKEN</c>, <c>GITHUB_TOKEN</c>):
+    /// respaldo de último nivel, solo en <c>serve</c>. Editable: lo guardado en el Panel la sustituye (historia 9.1).
+    /// </summary>
+    StandardVariable,
 }
 
 /// <summary>Metadatos de cada clave gestionable: clave de configuración, variable de entorno y Proveedor.</summary>
@@ -66,6 +73,36 @@ internal static class PanelSecretCatalog
     };
 
     /// <summary>
+    /// Variables estándar del equipo que respaldan cada clave (historia 9.1), en orden de preferencia. Solo en <c>serve</c>
+    /// y solo como último recurso: <c>CODENETIX__*</c>/YAML y lo guardado en el Panel (o la app de GitHub conectada) ganan.
+    /// </summary>
+    public static IReadOnlyList<string> StandardVariables(PanelSecretId id) => id switch
+    {
+        PanelSecretId.GitHubToken => ["GH_TOKEN", "GITHUB_TOKEN"],
+        PanelSecretId.AnthropicApiKey => ["ANTHROPIC_API_KEY"],
+        _ => ["OPENAI_API_KEY"],
+    };
+
+    /// <summary>
+    /// Primera variable estándar con un valor de formato válido (como los del Panel: ASCII imprimible, 8–1024): los
+    /// valores vacíos o con espacios se ignoran como si no existieran.
+    /// </summary>
+    public static (string Variable, string Value)? StandardValue(IConfiguration configuration, PanelSecretId id)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        foreach (var variable in StandardVariables(id))
+        {
+            var value = configuration[variable];
+            if (!string.IsNullOrEmpty(value) && PanelSecretsService.FormatError(id, value) is null)
+            {
+                return (variable, value);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Origen del valor efectivo de <paramref name="id"/>: el mismo proveedor de configuración que ganaría en
     /// <c>configuration[clave]</c> (el último que la define). Un valor vacío o en blanco cuenta como ausente: la
     /// clave del Panel puede rellenarlo.
@@ -96,7 +133,12 @@ internal static class PanelSecretCatalog
             return SecretSource.Environment;
         }
 
-        return panel.Get(id) is null ? SecretSource.None : SecretSource.Panel;
+        if (panel.Get(id) is not null)
+        {
+            return SecretSource.Panel;
+        }
+
+        return StandardValue(configuration, id) is null ? SecretSource.None : SecretSource.StandardVariable;
     }
 
     /// <summary><c>true</c> si la configuración (entorno o YAML) ya da valor a la clave: el Panel no la toca.</summary>
@@ -105,7 +147,9 @@ internal static class PanelSecretCatalog
 
     /// <summary>
     /// Superpone las claves del Panel sobre la Configuración de instancia, solo donde el entorno y el YAML no dan valor
-    /// (el entorno y el archivo tienen prioridad, AD-10).
+    /// (el entorno y el archivo tienen prioridad, AD-10). Historia 9.1: con la app de GitHub conectada (y sin token en
+    /// <c>CODENETIX__GitHub__Token</c>/YAML) el token del Panel se ignora; las variables estándar del equipo solo rellenan
+    /// lo que nada de lo anterior da.
     /// </summary>
     public static void Apply(InstanceOptions instance, PanelSecrets panel, IConfiguration configuration)
     {
@@ -113,9 +157,24 @@ internal static class PanelSecretCatalog
         ArgumentNullException.ThrowIfNull(panel);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        instance.GitHub ??= new GitHubInstanceOptions();
+        instance.GitHub.AppState = GitHubAppStateOf(panel, configuration);
+
         foreach (var id in All)
         {
-            if (panel.Get(id) is not { } value || IsSetByConfiguration(configuration, id))
+            if (IsSetByConfiguration(configuration, id))
+            {
+                continue;
+            }
+
+            if (id == PanelSecretId.GitHubToken && instance.GitHub.AppState != GitHubAppSetupState.None)
+            {
+                // La app manda: ni el token del Panel ni GH_TOKEN/GITHUB_TOKEN.
+                instance.GitHub.Token = null;
+                continue;
+            }
+
+            if ((panel.Get(id) ?? StandardValue(configuration, id)?.Value) is not { } value)
             {
                 continue;
             }
@@ -139,6 +198,18 @@ internal static class PanelSecretCatalog
         }
     }
 
+    /// <summary>Estado de la app guardada; <c>None</c> si no hay o si <c>CODENETIX__GitHub__Token</c>/YAML manda.</summary>
+    public static GitHubAppSetupState GitHubAppStateOf(PanelSecrets panel, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(panel);
+        if (panel.GitHubApp is not { } app || IsSetByConfiguration(configuration, PanelSecretId.GitHubToken))
+        {
+            return GitHubAppSetupState.None;
+        }
+
+        return app.Installed ? GitHubAppSetupState.Installed : GitHubAppSetupState.Pending;
+    }
+
     /// <summary>
     /// Pista para el Panel: <c>…</c> y los 4 últimos caracteres (solo con 12 o más; si no, <c>…</c>). Nunca más:
     /// el prefijo (<c>ghp_</c>, <c>sk-ant-</c>) no aporta y acorta lo que queda por adivinar.
@@ -160,17 +231,25 @@ internal sealed class PanelSecrets
 
     private readonly Dictionary<PanelSecretId, string> _values;
 
-    public PanelSecrets(IReadOnlyDictionary<PanelSecretId, string> values)
+    public PanelSecrets(IReadOnlyDictionary<PanelSecretId, string> values, StoredGitHubApp? gitHubApp = null)
     {
         ArgumentNullException.ThrowIfNull(values);
         _values = values
             .Where(p => !string.IsNullOrWhiteSpace(p.Value))
             .ToDictionary(p => p.Key, p => p.Value.Trim());
+        GitHubApp = gitHubApp;
     }
+
+    /// <summary>GitHub App conectada desde el Panel (historia 9.1), o <c>null</c>.</summary>
+    public StoredGitHubApp? GitHubApp { get; }
 
     public string? Get(PanelSecretId id) => _values.TryGetValue(id, out var value) ? value : null;
 
-    public IEnumerable<string> Values => _values.Values;
+    /// <summary>Todos los valores secretos (claves y credenciales de la app), para el redactor.</summary>
+    public IEnumerable<string> Values => GitHubApp is { } app ? _values.Values.Concat(app.SecretValues()) : _values.Values;
+
+    /// <summary>Copia con otra app (o sin app, con <c>null</c>); las claves no cambian.</summary>
+    public PanelSecrets WithGitHubApp(StoredGitHubApp? app) => new(_values, app);
 
     public IReadOnlyDictionary<PanelSecretId, string> AsDictionary() => _values;
 
@@ -184,11 +263,64 @@ internal sealed class PanelSecrets
             merged[id] = value;
         }
 
-        return new PanelSecrets(merged);
+        return new PanelSecrets(merged, GitHubApp);
     }
 
     /// <summary>Sin los valores: un <c>ToString</c> por defecto nunca debe poder imprimirlos.</summary>
-    public override string ToString() => $"PanelSecrets({string.Join(", ", _values.Keys)})";
+    public override string ToString() => $"PanelSecrets({string.Join(", ", _values.Keys)}{(GitHubApp is null ? string.Empty : ", GitHubApp")})";
+}
+
+/// <summary>
+/// Credenciales de la GitHub App de la instancia (historia 9.1), guardadas cifradas junto a las claves del Panel. Nunca se
+/// devuelven ni se registran: el <c>ToString</c> solo muestra datos públicos.
+/// </summary>
+/// <param name="Installed">Se ha comprobado (con JWT) al menos una instalación de la app.</param>
+internal sealed record StoredGitHubApp(
+    long Id,
+    string Slug,
+    string HtmlUrl,
+    string ClientId,
+    string ClientSecret,
+    string? WebhookSecret,
+    string Pem,
+    string OwnerLogin,
+    string OwnerType,
+    bool Installed)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public GitHubAppCredentials Credentials => new(Id, Slug, Pem);
+
+    public IEnumerable<string> SecretValues()
+    {
+        yield return ClientSecret;
+        if (!string.IsNullOrWhiteSpace(WebhookSecret))
+        {
+            yield return WebhookSecret;
+        }
+
+        foreach (var part in GitHubAppRegistration.PemSecretParts(Pem))
+        {
+            yield return part;
+        }
+    }
+
+    public static StoredGitHubApp From(GitHubAppRegistration registration)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        return new(
+            registration.Id,
+            registration.Slug,
+            registration.HtmlUrl,
+            registration.ClientId,
+            registration.ClientSecret,
+            registration.WebhookSecret,
+            registration.Pem,
+            registration.OwnerLogin,
+            registration.OwnerType,
+            Installed: false);
+    }
+
+    public override string ToString() => $"StoredGitHubApp({Id}, {Slug}, {OwnerLogin})";
 }
 
 /// <summary>
@@ -264,7 +396,7 @@ internal sealed class PanelSecretStore
 
             var key = existingKey ?? CreateKey();
             var plaintext = JsonSerializer.SerializeToUtf8Bytes(
-                new Payload(secrets.AsDictionary().ToDictionary(p => p.Key.ToString(), p => p.Value, StringComparer.Ordinal)),
+                new Payload(secrets.AsDictionary().ToDictionary(p => p.Key.ToString(), p => p.Value, StringComparer.Ordinal), secrets.GitHubApp),
                 Json);
             try
             {
@@ -351,7 +483,8 @@ internal sealed class PanelSecretStore
                 }
             }
 
-            return new State(new PanelSecrets(values), null);
+            var app = payload?.GitHubApp is { Id: > 0, Slug.Length: > 0, Pem.Length: > 0 } stored ? stored : null;
+            return new State(new PanelSecrets(values, app), null);
         }
         catch (AuthenticationTagMismatchException)
         {
@@ -459,5 +592,5 @@ internal sealed class PanelSecretStore
 
     private sealed record Envelope(int Version, string? Nonce, string? Tag, string? Ciphertext);
 
-    private sealed record Payload(Dictionary<string, string>? Secrets);
+    private sealed record Payload(Dictionary<string, string>? Secrets, StoredGitHubApp? GitHubApp = null);
 }

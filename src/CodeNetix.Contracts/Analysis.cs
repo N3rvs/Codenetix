@@ -20,6 +20,11 @@ public interface IIssueReader
 /// <param name="RepositoryFiles">Rutas de <c>git ls-files</c>, como mucho <see cref="MaxRepositoryFiles"/>.</param>
 /// <param name="RepositoryFilesTruncated">El repositorio tiene más archivos que los de <paramref name="RepositoryFiles"/>.</param>
 /// <param name="SentryContext">Traza, contexto y frecuencia del error de Sentry (historia 7.4), o <c>null</c>.</param>
+/// <param name="CiFailure">
+/// Historia 9.4: el trabajo viene de una ejecución fallida de GitHub Actions; <paramref name="IssueTitle"/> e
+/// <paramref name="IssueBody"/> describen el fallo y <see cref="CiFailureLog"/> trae la cola de los registros.
+/// </param>
+/// <param name="CiFailureLog">Colas de los registros de los trabajos fallidos (redactadas, sin colores ni marcas de tiempo), o <c>null</c>.</param>
 public sealed record AnalysisInput(
     Guid RunId,
     UntrustedText IssueTitle,
@@ -27,7 +32,9 @@ public sealed record AnalysisInput(
     ImmutableArray<string> RepositoryFiles,
     bool RepositoryFilesTruncated,
     EffectiveConfig Config,
-    UntrustedText? SentryContext = null)
+    UntrustedText? SentryContext = null,
+    bool CiFailure = false,
+    UntrustedText? CiFailureLog = null)
 {
     public const int MaxRepositoryFiles = 2000;
 
@@ -77,7 +84,7 @@ public enum NotAutomatableCategory
     [JsonStringEnumMemberName("too_large")]
     TooLarge,
 
-    /// <summary>No es un cambio de código .NET de este repositorio.</summary>
+    /// <summary>No es un cambio de código de este repositorio.</summary>
     [JsonStringEnumMemberName("out_of_scope")]
     OutOfScope,
 }

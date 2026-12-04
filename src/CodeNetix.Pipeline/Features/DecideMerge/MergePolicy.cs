@@ -82,6 +82,12 @@ public static class MergePolicy
             reasons.Add("No todos los veredictos de revisión son Approved");
         }
 
+        // 4. Evidencia débil (historia 9.2): sin informe de resultados las pruebas no se han podido contar.
+        if (input.TestsUncounted)
+        {
+            reasons.Add("No se pudieron contar las pruebas (el perfil del proyecto no produce informe de resultados)");
+        }
+
         var riskClass = reasons.Count == 0 ? RiskClass.Minor : RiskClass.NeedsAttention;
         return new PolicyResult(
             riskClass,

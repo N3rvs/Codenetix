@@ -106,9 +106,10 @@ internal static class ConfigureSecretsEndpoint
                 s.Id,
                 s.Source != SecretSource.None,
                 s.Source,
-                s.Source is SecretSource.None or SecretSource.Panel,
+                s.Source is SecretSource.None or SecretSource.Panel or SecretSource.StandardVariable,
                 PanelSecretCatalog.EnvironmentVariable(s.Id),
-                s.Hint))
+                s.Hint,
+                s.DetectedVariable))
             .ToList();
         return new SecretsSettingsResponse(status.ToString(), reasons, service.KeysMissing, secrets, service.Notice, checks);
     }
@@ -132,12 +133,14 @@ internal sealed record SecretsSettingsResponse(
 /// <param name="Editable">Solo si no la define el entorno ni el archivo de instancia.</param>
 /// <param name="EnvironmentVariable">Variable equivalente (para quien prefiera el entorno).</param>
 /// <param name="Hint"><c>…</c> y los 4 últimos caracteres, o <c>null</c> sin valor. Nunca el valor.</param>
+/// <param name="DetectedVariable">Con origen <c>StandardVariable</c> (historia 9.1): la variable estándar del equipo de la que sale.</param>
 internal sealed record SecretSettingResponse(
     PanelSecretId Id,
     bool Configured,
     SecretSource Source,
     bool Editable,
     string EnvironmentVariable,
-    string? Hint);
+    string? Hint,
+    string? DetectedVariable);
 
 internal sealed record SecretCheckResponse(PanelSecretId Id, string Message);

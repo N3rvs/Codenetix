@@ -32,6 +32,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     private readonly ILogger<RepositoryWorkspace> logger;
     private readonly GitSafetyGuard _safetyGuard;
     private readonly ISecretRedactor? _redactor;
+    private readonly GitHubCredentials? _credentials;
 
     public RepositoryWorkspace(IOptions<GitHubOptions> options, ILogger<RepositoryWorkspace> logger)
         : this(options, logger, new GitSafetyGuard(NullLogger<GitSafetyGuard>.Instance), redactor: null)
@@ -43,12 +44,37 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         IOptions<GitHubOptions> options,
         ILogger<RepositoryWorkspace> logger,
         GitSafetyGuard safetyGuard,
-        ISecretRedactor? redactor = null)
+        ISecretRedactor? redactor = null,
+        GitHubCredentials? credentials = null)
     {
         this.options = options;
         this.logger = logger;
         _safetyGuard = safetyGuard ?? throw new ArgumentNullException(nameof(safetyGuard));
         _redactor = redactor;
+        _credentials = credentials;
+    }
+
+    /// <summary>
+    /// Token para clonar o hacer push de <paramref name="owner"/>/<paramref name="repo"/> (historia 9.1): el del proveedor de
+    /// credenciales (modo <c>Token</c> u <c>App</c>) o, sin proveedor (pruebas), el de las opciones. Un fallo del proveedor
+    /// (p. ej. la app no está instalada para ese dueño) se convierte en la excepción de <paramref name="fail"/>.
+    /// </summary>
+    private async Task<string?> TokenForAsync(string? owner, string? repo, Func<string, Exception> fail, CancellationToken cancellationToken)
+    {
+        if (_credentials is null)
+        {
+            var configured = options.Value.Token?.Trim();
+            return string.IsNullOrEmpty(configured) ? null : configured;
+        }
+
+        try
+        {
+            return await _credentials.GetTokenAsync(owner, repo, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GitHubUnavailableException ex)
+        {
+            throw fail(ex.Message);
+        }
     }
 
     public const string RepoConfigFileName = "codenetix.yml";
@@ -200,8 +226,19 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
     /// los cambios sincronizados en el árbol de trabajo (verificando ausencia de <c>.git</c> y secretos) y hace push
     /// validado por <see cref="GitSafetyGuard"/> usando <c>http.extraHeader</c> efímero (AD-8).
     /// </summary>
+    internal Task<PushedBranch> CommitAndPushBranchAsync(
+        Guid runId,
+        string baseSha,
+        string branchName,
+        string commitMessage,
+        CancellationToken cancellationToken) =>
+        CommitAndPushBranchAsync(runId, owner: null, repo: null, baseSha, branchName, commitMessage, cancellationToken);
+
+    /// <summary>Como la otra sobrecarga, con el repositorio de destino (necesario en modo <c>App</c> para elegir la instalación).</summary>
     internal async Task<PushedBranch> CommitAndPushBranchAsync(
         Guid runId,
+        string? owner,
+        string? repo,
         string baseSha,
         string branchName,
         string commitMessage,
@@ -227,7 +264,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         var defaultBranch = await DetectDefaultBranchAsync(path, cancellationToken).ConfigureAwait(false);
         _safetyGuard.EnsurePushAllowed(branchName, defaultBranch);
 
-        var token = options.Value.Token?.Trim();
+        var token = await TokenForAsync(owner, repo, reason => new PullRequestPublishException(reason), cancellationToken).ConfigureAwait(false);
         var normalizedBranch = branchName.Trim();
         if (normalizedBranch.StartsWith("refs/heads/", StringComparison.Ordinal))
         {
@@ -270,8 +307,8 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         await RunCheckedAsync(
             path,
             [
-                "-c", "user.name=CodeNetix",
-                "-c", "user.email=codenetix@users.noreply.github.com",
+                "-c", $"user.name={CodeNetixCommitIdentity.Name}",
+                "-c", $"user.email={CodeNetixCommitIdentity.Email}",
                 "-c", "commit.gpgsign=false",
                 "commit", "--quiet", "--no-verify", "--allow-empty", "-m", safeMessage,
             ],
@@ -378,6 +415,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
 
         bool? stripWorkspacePrefix = null;
         var clearedExisting = false;
+        var trackedDirectories = TrackedDirectoriesOf(trackedFiles);
         var entryCount = 0;
         long totalBytes = 0;
         var buffer = new byte[81920];
@@ -388,11 +426,6 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             TarEntry? entry;
             while ((entry = await reader.GetNextEntryAsync(copyData: false, cancellationToken).ConfigureAwait(false)) is not null)
             {
-                if (++entryCount > MaxWorkspaceTarEntries)
-                {
-                    throw new RepositoryPreparationException($"el tar del Sandbox supera el límite máximo de {MaxWorkspaceTarEntries} entradas");
-                }
-
                 // Ignorar metadatos PAX (p. ej. GlobalExtendedAttributes), enlaces y tipos especiales antes de evaluar el prefijo.
                 if (entry.EntryType is not (TarEntryType.Directory or TarEntryType.RegularFile or TarEntryType.V7RegularFile))
                 {
@@ -444,9 +477,15 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
                     throw new RepositoryPreparationException("el archivo tar del Sandbox contiene una ruta no segura");
                 }
 
-                if (IsExcludedWorkspacePath(relative, entry.EntryType == TarEntryType.Directory, trackedFiles))
+                if (IsExcludedWorkspacePath(relative, entry.EntryType == TarEntryType.Directory, trackedFiles, trackedDirectories))
                 {
                     continue;
+                }
+
+                // Historia 9.2: el límite cuenta solo lo que se escribe (no bin/, obj/ ni node_modules/ excluidos).
+                if (++entryCount > MaxWorkspaceTarEntries)
+                {
+                    throw new RepositoryPreparationException($"el tar del Sandbox supera el límite máximo de {MaxWorkspaceTarEntries} entradas");
                 }
 
                 var destinationPath = Path.GetFullPath(Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
@@ -522,19 +561,50 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
         return false;
     }
 
-    private static bool IsExcludedWorkspacePath(string relativePath, bool isDirectory, IReadOnlySet<string> trackedFiles)
+    /// <summary>Todas las carpetas (con <c>/</c> final) que contienen algún archivo versionado.</summary>
+    private static HashSet<string> TrackedDirectoriesOf(IReadOnlySet<string> trackedFiles)
+    {
+        var directories = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in trackedFiles)
+        {
+            for (var slash = file.IndexOf('/', StringComparison.Ordinal); slash > 0; slash = file.IndexOf('/', slash + 1))
+            {
+                directories.Add(file[..(slash + 1)]);
+            }
+        }
+
+        return directories;
+    }
+
+    private static bool IsExcludedWorkspacePath(string relativePath, bool isDirectory, IReadOnlySet<string> trackedFiles, IReadOnlySet<string> trackedDirectories)
     {
         var hasBuildArtifactSegment = false;
-        foreach (var segment in relativePath.Split('/'))
+        var segments = relativePath.Split('/');
+        var prefixLength = 0;
+        foreach (var segment in segments)
         {
+            prefixLength += segment.Length + 1;
             var normalized = segment.TrimEnd('.', ' ');
             if (string.Equals(normalized, ".git", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
+            // node_modules (historia 9.2): lo instala el perfil node dentro de /workspace y nunca va al PR.
             if (string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segment, "node_modules", StringComparison.Ordinal))
+            {
+                hasBuildArtifactSegment = true;
+            }
+
+            // Historia 9.3: salidas de Maven (target/) y Gradle (build/, .gradle/). Como "build" también es un nombre
+            // habitual de carpetas de código, solo cuenta como salida si esa carpeta no tiene nada versionado.
+            if ((string.Equals(segment, "target", StringComparison.Ordinal)
+                    || string.Equals(segment, "build", StringComparison.Ordinal)
+                    || string.Equals(segment, ".gradle", StringComparison.Ordinal))
+                && prefixLength <= relativePath.Length
+                && !trackedDirectories.Contains(relativePath[..prefixLength]))
             {
                 hasBuildArtifactSegment = true;
             }
@@ -545,7 +615,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
             return false;
         }
 
-        // Conservar archivos/directorios bajo bin/ u obj/ que ya estaban versionados en BaseSha.
+        // Conservar archivos/directorios bajo bin/, obj/, target/, build/… que ya estaban versionados en BaseSha.
         if (trackedFiles.Contains(relativePath))
         {
             return false;
@@ -695,7 +765,7 @@ internal sealed partial class RepositoryWorkspace : IRepositoryWorkspace
 
     private async Task<PreparedRepository> CloneAndReadAsync(string path, string cloneUrl, string owner, string repo, CancellationToken cancellationToken)
     {
-        var token = options.Value.Token?.Trim();
+        var token = await TokenForAsync(owner, repo, reason => new RepositoryPreparationException(reason), cancellationToken).ConfigureAwait(false);
 
         // 1) Clon superficial de la rama por defecto, con la credencial solo en el entorno del proceso.
         var clone = await RunGitAsync(

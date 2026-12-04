@@ -130,6 +130,8 @@ export function buildStageIdToNodeMap(events: readonly RunEvent[]): Map<string, 
       case 'AnalysisRejected':
       case 'SentryContextAttached':
       case 'SentryContextUnavailable':
+      case 'CiFailureContextAttached':
+      case 'CiFailureContextUnavailable':
         map.set(stageId, 'analyzing')
         break
       case 'RunCreated':
@@ -139,6 +141,7 @@ export function buildStageIdToNodeMap(events: readonly RunEvent[]): Map<string, 
         break
       case 'SandboxCreated':
       case 'SandboxReleased':
+      case 'ProjectProfileResolved':
       case 'CodingAttemptFailed':
         map.set(stageId, 'coding')
         break

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using CodeNetix.Contracts;
 using CodeNetix.Ingestion.Features.RecordLabelEvent;
+using CodeNetix.Ingestion.Features.WatchCi;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -23,7 +24,9 @@ internal sealed partial class GitHubWebhookProcessor(
     LabelEventRecorder recorder,
     IInstanceHealth health,
     TimeProvider timeProvider,
-    ILogger<GitHubWebhookProcessor> logger) : BackgroundService
+    ILogger<GitHubWebhookProcessor> logger,
+    IWorkflowRunSource? workflowRuns = null,
+    CiFailureRecorder? ciRecorder = null) : BackgroundService
 {
     private readonly ConcurrentDictionary<Task, byte> _running = new();
     private int _completed;
@@ -152,6 +155,11 @@ internal sealed partial class GitHubWebhookProcessor(
         GitHubWebhookOptions settings,
         CancellationToken cancellationToken)
     {
+        if (item.WorkflowRun is { } workflowRun)
+        {
+            return await TryWorkflowRunOnceAsync(item, workflowRun, cancellationToken).ConfigureAwait(false);
+        }
+
         var delivery = item.DeliveryId ?? "-";
         var repository = $"{item.Owner}/{item.Repo}";
         LabelEventLookup lookup;
@@ -237,6 +245,36 @@ internal sealed partial class GitHubWebhookProcessor(
         }
 
         return (true, null, false);
+    }
+
+    private async Task<(bool Done, string? Reason, bool Stop)> TryWorkflowRunOnceAsync(
+        GitHubWebhookWorkItem item,
+        WorkflowRunInfo workflowRun,
+        CancellationToken cancellationToken)
+    {
+        if (ciRecorder is null)
+        {
+            return (true, null, false);
+        }
+
+        var defaultBranch = item.DefaultBranch;
+        if (string.IsNullOrWhiteSpace(defaultBranch) && workflowRuns is not null)
+        {
+            defaultBranch = await workflowRuns.GetDefaultBranchAsync(item.Owner, item.Repo, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.IsNullOrWhiteSpace(defaultBranch))
+        {
+            return (false, "no se pudo consultar la rama principal del repositorio", false);
+        }
+
+        var result = await ciRecorder.RecordAsync(item.Owner, item.Repo, defaultBranch, workflowRun, item.DeliveryId, cancellationToken).ConfigureAwait(false);
+        return result.Status switch
+        {
+            CiRecordStatus.Unavailable => (false, result.Failure?.Reason ?? "GitHub no responde", result.Failure?.RateLimited == true),
+            CiRecordStatus.Forbidden => (true, null, true),
+            _ => (true, null, false),
+        };
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Webhook de GitHub: entrega {DeliveryId} → Evento {EventId} aceptado para {Repository}#{Number} (etiquetada por {Actor}).")]

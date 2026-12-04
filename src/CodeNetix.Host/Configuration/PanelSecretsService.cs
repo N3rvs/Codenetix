@@ -37,7 +37,20 @@ internal sealed record PanelSecretsUpdateResult(
     IReadOnlyDictionary<PanelSecretId, string> Checks);
 
 /// <summary>Estado de una clave para el Panel: nunca el valor, solo origen y una pista enmascarada.</summary>
-internal sealed record PanelSecretState(PanelSecretId Id, SecretSource Source, string? Hint);
+/// <param name="DetectedVariable">Con origen <c>StandardVariable</c>: la variable del equipo de la que sale (p. ej. <c>ANTHROPIC_API_KEY</c>).</param>
+internal sealed record PanelSecretState(PanelSecretId Id, SecretSource Source, string? Hint, string? DetectedVariable = null);
+
+/// <summary>Resultado de <see cref="PanelSecretsService.UpdateGitHubAppAsync"/>.</summary>
+internal enum GitHubAppUpdateOutcome
+{
+    Saved,
+
+    /// <summary>El cambio no aplica al estado actual (p. ej. ya hay otra app conectada).</summary>
+    Conflict,
+
+    /// <summary>No se pudo escribir el archivo cifrado.</summary>
+    StorageFailed,
+}
 
 /// <summary>
 /// Claves desde el Panel (historia 8.1): estado, validación, guardado cifrado y aplicación en caliente.
@@ -91,14 +104,67 @@ internal sealed partial class PanelSecretsService(
         return [.. PanelSecretCatalog.All.Select(id =>
         {
             var source = PanelSecretCatalog.SourceOf(configuration, id, panel);
+            var standard = source == SecretSource.StandardVariable ? PanelSecretCatalog.StandardValue(configuration, id) : null;
             var value = source switch
             {
                 SecretSource.None => null,
                 SecretSource.Panel => panel.Get(id),
+                SecretSource.StandardVariable => standard?.Value,
                 _ => EffectiveValue(instance, id),
             };
-            return new PanelSecretState(id, source, value is null ? null : PanelSecretCatalog.Hint(value));
+            return new PanelSecretState(id, source, value is null ? null : PanelSecretCatalog.Hint(value), standard?.Variable);
         })];
+    }
+
+    /// <summary>
+    /// Cambia la GitHub App guardada (historia 9.1) con las mismas garantías que las claves: serializado con ellas, guardado
+    /// cifrado, invalidación de opciones y, desde <c>Diagnostic</c>, reevaluación de salud con plazo propio. <paramref name="change"/>
+    /// recibe lo guardado y devuelve lo nuevo, o <c>null</c> si el cambio no aplica (<c>Conflict</c>). Las credenciales nuevas
+    /// deben estar ya en el redactor.
+    /// </summary>
+    public async Task<GitHubAppUpdateOutcome> UpdateGitHubAppAsync(Func<PanelSecrets, PanelSecrets?> change, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (change(store.Current) is not { } next)
+            {
+                return GitHubAppUpdateOutcome.Conflict;
+            }
+
+            try
+            {
+                store.Save(next);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogStorageFailed(store.FilePath, ex.GetType().Name);
+                return GitHubAppUpdateOutcome.StorageFailed;
+            }
+
+            Apply();
+            LogGitHubAppChanged(next.GitHubApp is null ? "desconectada" : next.GitHubApp.Installed ? "instalada" : "conectada");
+            await ReevaluateHealthWithTimeoutAsync().ConfigureAwait(false);
+            return GitHubAppUpdateOutcome.Saved;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task ReevaluateHealthWithTimeoutAsync()
+    {
+        using var healthTimeout = new CancellationTokenSource(HealthCheckTimeout);
+        try
+        {
+            await ReevaluateHealthAsync(healthTimeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (healthTimeout.IsCancellationRequested)
+        {
+            LogHealthCheckTimedOut((int)HealthCheckTimeout.TotalSeconds);
+        }
     }
 
     /// <summary>Aviso si el archivo guardado no se pudo leer (sin valores).</summary>
@@ -202,17 +268,7 @@ internal sealed partial class PanelSecretsService(
 
         // Ya guardado y aplicado: la reevaluación no depende de que el cliente siga conectado (si cerrara la pestaña, la
         // instancia se quedaría en Diagnostic con las claves ya guardadas). Plazo propio.
-        using (var healthTimeout = new CancellationTokenSource(HealthCheckTimeout))
-        {
-            try
-            {
-                await ReevaluateHealthAsync(healthTimeout.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (healthTimeout.IsCancellationRequested)
-            {
-                LogHealthCheckTimedOut((int)HealthCheckTimeout.TotalSeconds);
-            }
-        }
+        await ReevaluateHealthWithTimeoutAsync().ConfigureAwait(false);
 
         return new PanelSecretsUpdateResult(
             PanelSecretsUpdateOutcome.Saved,
@@ -297,6 +353,7 @@ internal sealed partial class PanelSecretsService(
         {
             var reasons = InstanceOptionsValidator.Validate(instanceMonitor.CurrentValue);
             return reasons.Contains(InstanceOptionsValidator.MissingGitHubToken, StringComparer.Ordinal)
+                || reasons.Contains(InstanceOptionsValidator.MissingGitHubAppInstallation, StringComparer.Ordinal)
                 || reasons.Contains(InstanceOptionsValidator.MissingProviderApiKey, StringComparer.Ordinal);
         }
     }
@@ -335,6 +392,9 @@ internal sealed partial class PanelSecretsService(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Claves guardadas, pero la reevaluación de salud no ha terminado en {Seconds} s; el estado no cambia.")]
     private partial void LogHealthCheckTimedOut(int seconds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "App de GitHub {State} desde el Panel.")]
+    private partial void LogGitHubAppChanged(string state);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Configuración completada desde el Panel: CodeNetix está listo.")]
     private partial void LogReady();

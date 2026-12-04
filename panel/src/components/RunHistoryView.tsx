@@ -9,12 +9,14 @@ import {
 } from '../api/client'
 import type {
   IgnoredEventSummary,
+  RunChecksResponse,
   RunResponse,
   RunState,
   RunSummary,
   VerdictDecision,
 } from '../api/generated'
 import { IgnoredEventsList } from './IgnoredEventsList'
+import { PullRequestChecks } from './PullRequestChecks'
 import { STATE_LABELS } from '../graph/buildPipelineGraph'
 import {
   aggregateTokenUsage,
@@ -24,10 +26,12 @@ import {
   formatCostSubtext,
   formatDateTime,
   formatDuration,
+  getRunOrigin,
   groupVerdictsByRound,
   HISTORY_FILTER_OPTIONS,
   REVIEWER_DISPLAY_LABELS,
   RISK_CLASS_LABELS,
+  RUN_ORIGIN_LABELS,
   VERDICT_DECISION_LABELS,
   type HistoryStateFilter,
 } from '../history/runMetrics'
@@ -71,13 +75,20 @@ export function RunHistoryDetail({
   onCancelRun,
   cancelling = false,
   cancelError = null,
+  token,
+  onLogout,
+  initialChecks,
 }: {
   detail: RunResponse
   onOpenLive: (runId: string) => void
   onCancelRun?: (runId: string) => void
   cancelling?: boolean
   cancelError?: string | null
+  token?: string
+  onLogout?: (reason?: string) => void
+  initialChecks?: RunChecksResponse | null
 }) {
+  const origin = getRunOrigin(detail.objectKey)
   const tokenUsage = useMemo(() => aggregateTokenUsage(detail.events), [detail.events])
   const verdictRounds = useMemo(() => groupVerdictsByRound(detail.verdicts), [detail.verdicts])
   const riskClassification = useMemo(
@@ -101,6 +112,11 @@ export function RunHistoryDetail({
         <div className="history-detail-title-block">
           <div className="history-detail-title-row">
             <span className={statePillClass(detail.state)}>{STATE_LABELS[detail.state]}</span>
+            {origin ? (
+              <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
+                {RUN_ORIGIN_LABELS[origin]}
+              </span>
+            ) : null}
             <h1>
               Ejecución <code>#{detail.shortId}</code>
             </h1>
@@ -250,6 +266,15 @@ export function RunHistoryDetail({
               </span>
             )}
           </div>
+          {token || initialChecks !== undefined ? (
+            <PullRequestChecks
+              key={`${detail.runId}:${detail.pullRequest.commitSha}`}
+              token={token}
+              runId={detail.runId}
+              onLogout={onLogout}
+              initialChecks={initialChecks}
+            />
+          ) : null}
           {riskClassification && riskClassification.matchedProtectedPaths.length > 0 ? (
             <div className="history-protected-paths">
               <span className="history-sublabel">Rutas protegidas coincidentes:</span>
@@ -404,6 +429,13 @@ export function RunHistoryDetail({
               </span>
             </div>
 
+            {detail.testReport.testsCounted === false ? (
+              <p className="history-empty-note">
+                No se pudieron contar las pruebas: el perfil del proyecto no produce informe de
+                resultados y se ha decidido por el código de salida.
+              </p>
+            ) : null}
+
             {detail.testReport.newTests.length > 0 ? (
               <div className="history-tests-subblock">
                 <h3>Nuevos tests ({detail.testReport.newTests.length})</h3>
@@ -430,6 +462,21 @@ export function RunHistoryDetail({
                       {tc.errorMessage ? (
                         <pre className="history-failed-test-error">{tc.errorMessage}</pre>
                       ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {detail.testReport.preexistingFailures && detail.testReport.preexistingFailures.length > 0 ? (
+              <div className="history-tests-subblock">
+                <h3>
+                  Fallos previos que no bloquean ({detail.testReport.preexistingFailures.length})
+                </h3>
+                <ul className="history-code-list">
+                  {detail.testReport.preexistingFailures.map((tc, idx) => (
+                    <li key={`${tc.name}-${idx}`}>
+                      <code>{tc.name}</code>
                     </li>
                   ))}
                 </ul>
@@ -663,33 +710,46 @@ export function RunHistoryView({
               Ninguna Ejecución coincide con los filtros actuales.
             </p>
           ) : (
-            filteredRuns.map((run) => (
-              <button
-                key={run.runId}
-                type="button"
-                aria-current={run.runId === selectedHistoryRunId ? 'true' : undefined}
-                className={`run-item${run.runId === selectedHistoryRunId ? ' selected' : ''}`}
-                onClick={() => setSelectedHistoryRunId(run.runId)}
-              >
-                <div className="run-item-top">
-                  <span className="run-short-id">#{run.shortId}</span>
-                  <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
-                </div>
-                <div className="run-object-key" title={run.objectKey}>
-                  {run.objectKey}
-                </div>
-                {run.failureReason ? (
-                  <div className="run-failure-tag">{run.failureReason}</div>
-                ) : null}
-                <div className="run-meta history-item-footer">
-                  <span>{formatDuration(run.createdAt, run.updatedAt)}</span>
-                  {run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels) ? (
-                    <span>{formatCostDisplay(run.cost)}</span>
+            filteredRuns.map((run) => {
+              const origin = getRunOrigin(run.objectKey)
+              return (
+                <button
+                  key={run.runId}
+                  type="button"
+                  aria-current={run.runId === selectedHistoryRunId ? 'true' : undefined}
+                  className={`run-item${run.runId === selectedHistoryRunId ? ' selected' : ''}`}
+                  onClick={() => setSelectedHistoryRunId(run.runId)}
+                >
+                  <div className="run-item-top">
+                    <span className="run-short-id">
+                      #{run.shortId}
+                      {origin ? (
+                        <>
+                          {' '}
+                          <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
+                            {RUN_ORIGIN_LABELS[origin]}
+                          </span>
+                        </>
+                      ) : null}
+                    </span>
+                    <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
+                  </div>
+                  <div className="run-object-key" title={run.objectKey}>
+                    {run.objectKey}
+                  </div>
+                  {run.failureReason ? (
+                    <div className="run-failure-tag">{run.failureReason}</div>
                   ) : null}
-                  <span>{formatDateTime(run.createdAt)}</span>
-                </div>
-              </button>
-            ))
+                  <div className="run-meta history-item-footer">
+                    <span>{formatDuration(run.createdAt, run.updatedAt)}</span>
+                    {run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels) ? (
+                      <span>{formatCostDisplay(run.cost)}</span>
+                    ) : null}
+                    <span>{formatDateTime(run.createdAt)}</span>
+                  </div>
+                </button>
+              )
+            })
           )}
         </div>
 
@@ -708,6 +768,8 @@ export function RunHistoryView({
         ) : detailState.kind === 'loaded' && detailState.detail.runId === selectedHistoryRunId ? (
           <RunHistoryDetail
             detail={detailState.detail}
+            token={token}
+            onLogout={onLogout}
             onOpenLive={onOpenLive}
             onCancelRun={(runId) => void handleCancelHistoryRun(runId)}
             cancelling={cancellingRunIds.has(detailState.detail.runId)}

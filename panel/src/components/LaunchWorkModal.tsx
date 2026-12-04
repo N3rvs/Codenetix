@@ -5,17 +5,24 @@ import {
   UnauthorizedError,
   waitForEventRun,
 } from '../api/client'
+import { RepoIssuePicker } from './RepoIssuePicker'
 
 export interface LaunchWorkModalProps {
   open: boolean
   token: string
+  /** Pestaña inicial: el Panel abre «Mis repos» cuando hay credenciales de GitHub; por defecto «Pegar enlace». */
+  initialTab?: LaunchTab
   onClose: () => void
   onRunLaunched: (runId: string) => void
   onRefreshRuns: () => void
   onLogout: (reason?: string) => void
+  onCiWatchChanged?: () => void
 }
 
 export type LaunchPhase = 'idle' | 'submitting' | 'waiting'
+
+/** Pestañas de «Lanzar trabajo» (historia 9.1): «Mis repos» por defecto; «Pegar enlace» sigue disponible. */
+export type LaunchTab = 'repos' | 'link'
 
 export interface ExecuteLaunchWorkParams {
   token: string
@@ -145,11 +152,14 @@ export async function executeLaunchWork({
 export function LaunchWorkModal({
   open,
   token,
+  initialTab = 'link',
   onClose,
   onRunLaunched,
   onRefreshRuns,
   onLogout,
+  onCiWatchChanged,
 }: LaunchWorkModalProps) {
+  const [tab, setTab] = useState<LaunchTab>(initialTab)
   const [url, setUrl] = useState('')
   const [phase, setPhase] = useState<LaunchPhase>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -177,6 +187,7 @@ export function LaunchWorkModal({
   useEffect(() => {
     if (!open) {
       cancelPending()
+      setTab(initialTab)
       setUrl('')
       setPhase('idle')
       setError(null)
@@ -187,7 +198,9 @@ export function LaunchWorkModal({
     return () => {
       cancelPending()
     }
-  }, [open, cancelPending])
+  }, [open, cancelPending, initialTab])
+
+  const handleNoCredentials = useCallback(() => setTab('link'), [])
 
   useEffect(() => {
     if (!open) {
@@ -217,7 +230,11 @@ export function LaunchWorkModal({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!trimmedUrl || busy || abortRef.current !== null) {
+    await launch(trimmedUrl)
+  }
+
+  const launch = async (issueUrl: string) => {
+    if (!issueUrl || busy || abortRef.current !== null) {
       return
     }
 
@@ -227,7 +244,7 @@ export function LaunchWorkModal({
     try {
       await executeLaunchWork({
         token,
-        url: trimmedUrl,
+        url: issueUrl,
         signal: controller.signal,
         onPhaseChange: setPhase,
         onInfo: setInfo,
@@ -274,6 +291,62 @@ export function LaunchWorkModal({
           </button>
         </div>
 
+        <div className="view-tabs" role="tablist" aria-label="Cómo elegir la issue">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'repos'}
+            className={tab === 'repos' ? 'view-tab active' : 'view-tab'}
+            onClick={() => setTab('repos')}
+            disabled={busy}
+          >
+            Mis repos
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'link'}
+            className={tab === 'link' ? 'view-tab active' : 'view-tab'}
+            onClick={() => setTab('link')}
+            disabled={busy}
+          >
+            Pegar enlace
+          </button>
+        </div>
+
+        {tab === 'repos' ? (
+          <div className="modal-form">
+            <p className="modal-description">
+              Elige un repo para ver sus issues abiertas o activa «Vigilar CI» para vigilar su rama principal.
+            </p>
+            <RepoIssuePicker
+              token={token}
+              disabled={busy}
+              onFix={(issueUrl) => void launch(issueUrl)}
+              onLogout={onLogout}
+              onNoCredentials={handleNoCredentials}
+              onWatchChanged={() => onCiWatchChanged?.()}
+            />
+            {error ? (
+              <div className="error-banner" role="alert">
+                {error}
+              </div>
+            ) : null}
+            {info ? (
+              <div className="info-banner" role="status">
+                {info}
+              </div>
+            ) : null}
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={handleClose} disabled={submitting}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {tab === 'link' ? (
+        <>
         <p className="modal-description">
           Pega la URL de una issue de GitHub para registrar el Evento y abrir la Ejecución en directo.
         </p>
@@ -326,6 +399,8 @@ export function LaunchWorkModal({
             </button>
           </div>
         </form>
+        </>
+        ) : null}
       </div>
     </div>
   )

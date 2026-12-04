@@ -29,7 +29,8 @@ internal sealed partial class SandboxManager(
     IRepositoryWorkspace workspace,
     IOptions<SandboxOptions> options,
     ILoggerFactory loggerFactory,
-    ISandboxGateway? gateway = null) : ISandboxManager
+    ISandboxGateway? gateway = null,
+    GatewayRelay? relay = null) : ISandboxManager
 {
     public const string RunLabel = "codenetix.run";
 
@@ -59,6 +60,7 @@ internal sealed partial class SandboxManager(
 
     private readonly ISandboxGateway _gateway = gateway ?? new SandboxGatewayRegistry();
     private readonly ILogger<SandboxManager> _logger = loggerFactory.CreateLogger<SandboxManager>();
+    private readonly GatewayRelay _relay = relay ?? new GatewayRelay(docker, loggerFactory.CreateLogger<GatewayRelay>());
 
     internal ISandboxGateway Gateway => _gateway;
 
@@ -79,6 +81,7 @@ internal sealed partial class SandboxManager(
         var volumeCreated = false;
         var gatewayRegistered = false;
         var baseDigest = string.Empty;
+        var baseFacts = WorkspaceBaseFacts.Empty;
         try
         {
             // 1) Árbol del BaseSha (sin .git) a un temporal: si no hay árbol, falla antes de tocar Docker.
@@ -109,6 +112,7 @@ internal sealed partial class SandboxManager(
                 var archive = new WorkspaceArchiveContent(tree);
                 await docker.PutArchiveAsync(containerId, WorkspacePath, archive, UploadTimeout, cancellationToken).ConfigureAwait(false);
                 baseDigest = archive.BaseDigest;
+                baseFacts = archive.BaseFacts;
             }
 
             await docker.StartContainerAsync(containerId, cancellationToken).ConfigureAwait(false);
@@ -132,7 +136,8 @@ internal sealed partial class SandboxManager(
                 cancellationToken,
                 _gateway,
                 apiKey,
-                baseDigest);
+                baseDigest,
+                baseFacts);
             LogCreated(RunShortId.Of(runId), name, image);
             return session;
         }
@@ -234,6 +239,39 @@ internal sealed partial class SandboxManager(
                 $"https_proxy={proxyUrl}",
                 $"NO_PROXY={noProxy}",
                 $"no_proxy={noProxy}",
+
+                // Historia 9.2 (perfil node): npm ya lee HTTPS_PROXY, pero corepack (que descarga pnpm y yarn) usa el
+                // fetch de Node, que solo respeta el proxy con NODE_USE_ENV_PROXY=1; yarn 2+ solo lee YARN_HTTP(S)_PROXY.
+                "NODE_USE_ENV_PROXY=1",
+                $"NPM_CONFIG_PROXY={proxyUrl}",
+                $"NPM_CONFIG_HTTPS_PROXY={proxyUrl}",
+                $"YARN_HTTP_PROXY={proxyUrl}",
+                $"YARN_HTTPS_PROXY={proxyUrl}",
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+
+                // Historia 9.3 (perfil python): pip, uv y poetry leen HTTPS_PROXY; sus cachés van a /tmp (la raíz es
+                // de solo lectura), uv nunca descarga intérpretes (solo el Python de la imagen) y no se escriben
+                // __pycache__ en /workspace. (.pytest_cache se deja: trae su propio .gitignore y desactivarlo rompería
+                // repos que usan --lf/--ff o el fixture cache.)
+                "PIP_CACHE_DIR=/tmp/cache/pip",
+                "PIP_DISABLE_PIP_VERSION_CHECK=1",
+                "UV_CACHE_DIR=/tmp/cache/uv",
+                "UV_PYTHON_DOWNLOADS=never",
+                "POETRY_CACHE_DIR=/tmp/cache/poetry",
+                "PYTHONDONTWRITEBYTECODE=1",
+
+                // Historia 9.3 (perfil java): la JVM no lee HTTPS_PROXY. Se pasan https.proxyHost/Port y http.* con
+                // MAVEN_OPTS y GRADLE_OPTS (no JAVA_TOOL_OPTIONS, que escribe "Picked up…" en cada JVM y ensucia los
+                // registros). GRADLE_OPTS vale para el Gradle Wrapper (descarga de la distribución) y Gradle reenvía
+                // esas propiedades a la compilación. El transporte nativo de Maven 3.9 ignora esas propiedades: el
+                // punto de entrada de la imagen escribe ~/.m2/settings.xml con CODENETIX_PROXY_HOST/PORT. Cachés en /tmp, sin
+                // demonio que sobreviva al comando y sin descarga automática de JDK (toolchains): solo el JDK 21 de la imagen.
+                "JAVA_HOME=/opt/java/openjdk",
+                $"CODENETIX_PROXY_HOST={SandboxOptions.GatewayAlias}",
+                $"CODENETIX_PROXY_PORT={proxyPort.ToString(CultureInfo.InvariantCulture)}",
+                $"MAVEN_OPTS={JvmProxyOptions(proxyPort)} -Dmaven.repo.local=/tmp/m2/repository",
+                "GRADLE_USER_HOME=/tmp/gradle",
+                $"GRADLE_OPTS={JvmProxyOptions(proxyPort)} -Dorg.gradle.daemon=false -Dorg.gradle.java.installations.auto-download=false",
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
                 "DISABLE_TELEMETRY=1",
                 "DISABLE_ERROR_REPORTING=1",
@@ -248,6 +286,17 @@ internal sealed partial class SandboxManager(
             ["NetworkDisabled"] = false,
             ["HostConfig"] = hostConfig,
         };
+    }
+
+    /// <summary>
+    /// Propiedades de proxy de la JVM (historia 9.3) hacia el proxy <c>CONNECT</c> de <c>gateway</c>. Sin espacios ni
+    /// comillas dentro de cada valor, porque <c>mvn</c> y <c>gradlew</c> parten estas variables por espacios.
+    /// </summary>
+    internal static string JvmProxyOptions(int proxyPort)
+    {
+        var port = proxyPort.ToString(CultureInfo.InvariantCulture);
+        return $"-Dhttps.proxyHost={SandboxOptions.GatewayAlias} -Dhttps.proxyPort={port} "
+            + $"-Dhttp.proxyHost={SandboxOptions.GatewayAlias} -Dhttp.proxyPort={port}";
     }
 
     internal static Dictionary<string, string> LabelsOf(Guid runId, SandboxOptions settings)
@@ -292,6 +341,12 @@ internal sealed partial class SandboxManager(
             if (!string.IsNullOrEmpty(hostContainer))
             {
                 await docker.ConnectNetworkAsync(networkName, hostContainer, SandboxOptions.GatewayAlias, cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
+            // Docker Desktop: la IP del bridge es de la VM, no del host; un contenedor relevo hace de gateway.
+            if (await _relay.EnsureAsync(settings, networkName, hostContainerPresent: false, cancellationToken).ConfigureAwait(false))
+            {
                 return null;
             }
 

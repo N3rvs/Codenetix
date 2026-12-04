@@ -25,6 +25,7 @@ namespace CodeNetix.Host.Tests;
 /// <c>evil.example.com:443</c> se rechaza con <c>403 Forbidden</c> registrando <see cref="EgressBlocked"/>.
 /// </summary>
 [Trait("Category", "SecurityFire")]
+[Collection(nameof(SandboxGatewayRelayCollection))]
 public sealed class SandboxSecurityFireTests(SandboxDockerFixture fixture) : IAsyncLifetime, IClassFixture<SandboxDockerFixture>
 {
     private const string TestLabel = "codenetix.test";
@@ -397,6 +398,7 @@ public sealed class SandboxSecurityFireOfflineTests : IAsyncLifetime
 
             var options = new SandboxOptions
             {
+                GatewayRelay = GatewayRelayMode.Off, // Docker falso: se comprueba el camino de ExtraHosts.
                 ConnectProxyPort = proxy.BoundPort,
                 AllowedNuGetHosts = [SandboxOptions.DefaultNuGetHost],
                 Coder = new SandboxCoderEndpoint("Anthropic", "https://api.anthropic.com", RealProviderKey, "claude-sonnet-4-5"),

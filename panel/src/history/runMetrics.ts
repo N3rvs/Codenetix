@@ -59,6 +59,24 @@ export const RISK_CLASS_LABELS: Record<RiskClass, string> = {
   NeedsAttention: 'Requiere atención',
 }
 
+export type RunOrigin = 'ci' | 'github' | 'sentry'
+
+export const RUN_ORIGIN_LABELS: Record<RunOrigin, string> = {
+  ci: 'CI',
+  github: 'Issue',
+  sentry: 'Sentry',
+}
+
+/**
+ * Deduce el origen legible de una Ejecución a partir del prefijo de `objectKey` (`ci:`, `github:`, `sentry:`).
+ */
+export function getRunOrigin(objectKey: string): RunOrigin | null {
+  if (objectKey.startsWith('ci:')) return 'ci'
+  if (objectKey.startsWith('github:')) return 'github'
+  if (objectKey.startsWith('sentry:')) return 'sentry'
+  return null
+}
+
 const REVIEWER_ORDER: Record<string, number> = {
   security: 0,
   quality: 1,
@@ -246,7 +264,9 @@ export function filterHistoryRuns(
       const shortIdQuery = normalizedQuery.startsWith('#') ? normalizedQuery.slice(1) : normalizedQuery
       const matchesShortId = shortIdQuery.length > 0 && run.shortId.toLowerCase().includes(shortIdQuery)
       const matchesObjectKey = run.objectKey.toLowerCase().includes(normalizedQuery)
-      if (!matchesShortId && !matchesObjectKey) {
+      const origin = getRunOrigin(run.objectKey)
+      const matchesOrigin = origin ? RUN_ORIGIN_LABELS[origin].toLowerCase().includes(normalizedQuery) : false
+      if (!matchesShortId && !matchesObjectKey && !matchesOrigin) {
         return false
       }
     }

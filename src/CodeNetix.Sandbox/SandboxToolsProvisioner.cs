@@ -26,8 +26,16 @@ internal sealed partial class SandboxToolsProvisioner(
     DockerClient docker,
     NuGetConnectProxy proxy,
     IOptions<SandboxOptions> options,
-    ILogger<SandboxToolsProvisioner> logger) : ISandboxToolsProvisioner, IDisposable
+    ILogger<SandboxToolsProvisioner> logger,
+    ISecretRedactor? redactor = null) : ISandboxToolsProvisioner, IDisposable
 {
+    /// <summary>Líneas finales del registro del contenedor de instalación que se añaden al error.</summary>
+    internal const int LogTailLines = 20;
+
+    private const int MaxLogLineLength = 300;
+
+    private const int MaxLogTextLength = 4000;
+
     public const string NpmRegistryHost = "registry.npmjs.org:443";
 
     public const string ClaudePackage = "@anthropic-ai/claude-code@" + ISandboxToolsProvisioner.ClaudeCliVersion;
@@ -107,14 +115,19 @@ internal sealed partial class SandboxToolsProvisioner(
                 var exitCode = await docker.WaitContainerAsync(containerId, InstallTimeout, cancellationToken).ConfigureAwait(false);
                 if (exitCode != 0)
                 {
+                    // Antes de borrar el contenedor (en el finally): sin su registro el fallo no se puede diagnosticar.
+                    var logs = await TailLogsAsync(containerId).ConfigureAwait(false);
                     throw new SandboxUnavailableException(
-                        $"no se ha podido instalar {ClaudePackage} en {SandboxManager.ToolsVolume} (npm ha salido con {exitCode.ToString(CultureInfo.InvariantCulture)})");
+                        $"no se ha podido instalar {ClaudePackage} en {SandboxManager.ToolsVolume} (npm ha salido con {exitCode.ToString(CultureInfo.InvariantCulture)})"
+                        + FormatLogs(logs));
                 }
             }
         }
         catch (Exception ex) when (ex is DockerApiException or HttpRequestException or IOException or TimeoutException)
         {
-            throw new SandboxUnavailableException($"no se ha podido instalar {ClaudePackage} en {SandboxManager.ToolsVolume}: {ex.Message}", ex);
+            var logs = containerId is null ? null : await TailLogsAsync(containerId).ConfigureAwait(false);
+            throw new SandboxUnavailableException(
+                $"no se ha podido instalar {ClaudePackage} en {SandboxManager.ToolsVolume}: {ex.Message}" + FormatLogs(logs), ex);
         }
         finally
         {
@@ -149,6 +162,53 @@ internal sealed partial class SandboxToolsProvisioner(
         && hosts.ValueKind == JsonValueKind.Array
             ? hosts.EnumerateArray().Where(h => h.ValueKind == JsonValueKind.String).Select(h => h.GetString()).FirstOrDefault(h => !string.IsNullOrWhiteSpace(h))
             : null;
+
+    /// <summary>Últimas líneas del registro del contenedor (de mejor esfuerzo: <c>null</c> si Docker no las da).</summary>
+    private async Task<string?> TailLogsAsync(string containerId)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            return await docker.GetContainerLogsTailAsync(containerId, LogTailLines, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SandboxSession.IsNonFatal(ex))
+        {
+            return null;
+        }
+    }
+
+    private string FormatLogs(string? logs) => FormatLogs(logs, redactor);
+
+    /// <summary>
+    /// <c>". Últimas líneas del registro:\n…"</c> con las líneas acotadas y los secretos enmascarados (el redactor de la
+    /// instancia, si lo hay, y siempre las credenciales del Sandbox, keys <c>sk-…</c> y cabeceras <c>Bearer</c>).
+    /// </summary>
+    internal static string FormatLogs(string? logs, ISecretRedactor? redactor)
+    {
+        if (string.IsNullOrWhiteSpace(logs))
+        {
+            return string.Empty;
+        }
+
+        var text = redactor is null ? logs : redactor.Redact(logs);
+        text = SecretPattern().Replace(text, "***");
+        var lines = text
+            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .TakeLast(LogTailLines)
+            .Select(l => l.Length <= MaxLogLineLength ? l : string.Concat(l.AsSpan(0, MaxLogLineLength - 1), "…"));
+        var joined = string.Join('\n', lines);
+        if (joined.Length > MaxLogTextLength)
+        {
+            joined = string.Concat("…", joined.AsSpan(joined.Length - MaxLogTextLength));
+        }
+
+        return joined.Length == 0 ? string.Empty : $". Últimas líneas del registro:\n{joined}";
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"cnx-run-[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{8,}|(?<=Bearer\s)[A-Za-z0-9._~+/=-]{8,}|(?<=_authToken=)\S+|(?<=(?:token|api[_-]?key|password|secret)[=:]\s?)\S+",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex SecretPattern();
 
     private async Task RemoveQuietlyAsync(string shortId, string containerId)
     {

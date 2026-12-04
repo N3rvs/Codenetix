@@ -104,7 +104,11 @@ public sealed partial class AnalystTests : IDisposable
         var created = factory.ChatClientFactory.Created[0];
         Assert.Equal(AgentEndpointResolver.Anthropic, created.Endpoint.Provider);
         Assert.Equal(new Uri(AgentEndpointResolver.AnthropicBaseUrl), created.Endpoint.BaseUrl);
-        Assert.True(created.Endpoint.StructuredOutput);
+        // Anthropic exige "strict": true en json_schema y el modo estricto no admite todo el esquema: por defecto,
+        // esquema en el prompt y validación local.
+        Assert.False(created.Endpoint.StructuredOutput);
+        Assert.Null(call.Options?.ResponseFormat);
+        Assert.Contains("JSON Schema", call.Messages[0].Text, StringComparison.Ordinal);
     }
 
     [Fact]

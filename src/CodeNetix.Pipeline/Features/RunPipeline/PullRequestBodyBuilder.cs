@@ -31,13 +31,41 @@ internal static class PullRequestBodyBuilder
         return TextLimits.Truncate(redactor.Redact(raw), MaxTitleLength);
     }
 
+    public static string BuildCiTitle(CiFailureInfo ciFailure, string problem, ISecretRedactor redactor, PolicyResult? policy = null)
+    {
+        ArgumentNullException.ThrowIfNull(ciFailure);
+        ArgumentNullException.ThrowIfNull(redactor);
+        var workflow = CollapseSingleLine(ciFailure.Workflow);
+        var cleanProblem = CollapseSingleLine(problem);
+        var raw = string.IsNullOrEmpty(cleanProblem)
+            ? string.Create(CultureInfo.InvariantCulture, $"fix(ci): arreglar fallo en {workflow} (#{ciFailure.RunNumber})")
+            : string.Create(CultureInfo.InvariantCulture, $"fix(ci): {workflow} — {cleanProblem}");
+        if (policy?.RiskClass == RiskClass.NeedsAttention)
+        {
+            raw = NeedsAttentionTitlePrefix + raw;
+        }
+
+        return TextLimits.Truncate(redactor.Redact(raw), MaxTitleLength);
+    }
+
     public static string BuildCommitMessage(Guid runId, long issueNumber, string issueTitle, ISecretRedactor redactor)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var subject = BuildTitle(issueNumber, issueTitle, redactor);
         var raw = string.Create(
             CultureInfo.InvariantCulture,
-            $"{subject}\n\nRefs #{issueNumber}\nCodeNetix-Run: {runId:D}");
+            $"{subject}\n\nRefs #{issueNumber}\n{CodeNetixCommitIdentity.RunTrailer} {runId:D}");
+        return redactor.Redact(raw);
+    }
+
+    public static string BuildCiCommitMessage(Guid runId, CiFailureInfo ciFailure, string problem, ISecretRedactor redactor)
+    {
+        ArgumentNullException.ThrowIfNull(ciFailure);
+        ArgumentNullException.ThrowIfNull(redactor);
+        var subject = BuildCiTitle(ciFailure, problem, redactor);
+        var raw = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{subject}\n\nOrigen: fallo de CI en {CollapseSingleLine(ciFailure.Workflow)} (#{ciFailure.RunNumber}, rama {CollapseSingleLine(ciFailure.Branch)})\n{CollapseSingleLine(ciFailure.RunUrl)}\n{CodeNetixCommitIdentity.RunTrailer} {runId:D}");
         return redactor.Redact(raw);
     }
 
@@ -53,7 +81,9 @@ internal static class PullRequestBodyBuilder
         ISecretRedactor redactor,
         decimal? costUsd = null,
         PolicyResult? policy = null,
-        RunCostSummary? cost = null)
+        RunCostSummary? cost = null,
+        ProjectProfile? profile = null,
+        CiFailureInfo? ciFailure = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(verdicts);
@@ -64,9 +94,21 @@ internal static class PullRequestBodyBuilder
 
         // 1. Origen / Evento
         sb.AppendLine("## Origen");
-        sb.AppendLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"- Issue: https://github.com/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{issueNumber} (Closes #{issueNumber})"));
+        if (ciFailure is not null)
+        {
+            var shortSha = ciFailure.HeadSha.Length > 8 ? ciFailure.HeadSha[..8] : ciFailure.HeadSha;
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Fallo de CI: workflow {InlineCode(CollapseSingleLine(ciFailure.Workflow))} (ejecución #{ciFailure.RunNumber} en {InlineCode(CollapseSingleLine(ciFailure.Branch))}, commit {InlineCode(shortSha)}, conclusión {InlineCode(CollapseSingleLine(ciFailure.Conclusion))})"));
+            sb.AppendLine($"- Ejecución fallida: {CollapseSingleLine(ciFailure.RunUrl)}");
+        }
+        else
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Issue: https://github.com/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{issueNumber} (Closes #{issueNumber})"));
+        }
+
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Evento: {InlineCode(eventId.ToString("D"))}"));
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Ejecución: {InlineCode(runId.ToString("D"))} ({InlineCode(RunShortId.Of(runId))})"));
         sb.AppendLine();
@@ -123,10 +165,25 @@ internal static class PullRequestBodyBuilder
 
         // 4. TestReport
         sb.AppendLine("## Informe de tests");
+        if (profile is not null)
+        {
+            var origin = profile.Origin == ProjectProfileOrigin.Config ? "configurado en codenetix.yml" : "detectado";
+            sb.AppendLine($"- Perfil: {InlineCode(profile.Kind.ToString().ToLowerInvariant())} ({origin}){(profile.Workdir is "." ? string.Empty : $" en {InlineCode(CollapseSingleLine(profile.Workdir))}")}");
+            sb.AppendLine($"- Comando de pruebas: {InlineCode(CollapseSingleLine(profile.Test))}");
+        }
+
         sb.AppendLine($"- Compilación: {(testReport.BuildSucceeded ? "OK" : "Fallida")}");
-        sb.AppendLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"- Tests: {testReport.TotalTests} totales, {testReport.PassedTests} pasados, {testReport.FailedTests} fallidos, {testReport.SkippedTests} omitidos"));
+        if (!testReport.TestsCounted)
+        {
+            sb.AppendLine("- **No se pudieron contar las pruebas:** el perfil no produce informe de resultados; se ha decidido por el código de salida (evidencia débil, revísalo a mano).");
+        }
+        else
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Tests: {testReport.TotalTests} totales, {testReport.PassedTests} pasados, {testReport.FailedTests} fallidos, {testReport.SkippedTests} omitidos"));
+        }
+
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Tests nuevos: {testReport.NewTests.Count}"));
         foreach (var testName in testReport.NewTests.Take(MaxNewTestsListed))
         {
@@ -136,6 +193,31 @@ internal static class PullRequestBodyBuilder
         if (testReport.NewTests.Count > MaxNewTestsListed)
         {
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  - … y {testReport.NewTests.Count - MaxNewTestsListed} más"));
+        }
+
+        if (testReport.FixedTests.Count > 0)
+        {
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Tests arreglados (fallaban antes del cambio y ahora pasan): {testReport.FixedTests.Count}"));
+            foreach (var testName in testReport.FixedTests.Take(MaxNewTestsListed))
+            {
+                sb.AppendLine($"  - {InlineCode(CollapseSingleLine(testName))}");
+            }
+        }
+
+        if (testReport.PreexistingFailures.Count > 0)
+        {
+            sb.AppendLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"- Fallos previos que no bloquean (ya fallaban antes del cambio): {testReport.PreexistingFailures.Count}"));
+            foreach (var failure in testReport.PreexistingFailures.Take(MaxNewTestsListed))
+            {
+                sb.AppendLine($"  - {InlineCode(CollapseSingleLine(failure.Name))}");
+            }
+
+            if (testReport.PreexistingFailures.Count > MaxNewTestsListed)
+            {
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  - … y {testReport.PreexistingFailures.Count - MaxNewTestsListed} más"));
+            }
         }
 
         sb.AppendLine();

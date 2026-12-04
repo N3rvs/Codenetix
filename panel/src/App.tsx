@@ -11,6 +11,7 @@ import {
 import {
   cancelRun,
   clearStoredToken,
+  describeGitHubReturn,
   fetchHealth,
   fetchRunDetail,
   fetchRunEvents,
@@ -20,7 +21,9 @@ import {
   loadStoredToken,
   mergeRunEvents,
   saveStoredToken,
+  stripGitHubReturnParams,
   UnauthorizedError,
+  type GitHubReturnNotice,
   type HealthInfo,
 } from './api/client'
 import type { RunEvent, RunState, RunSummary } from './api/generated'
@@ -32,9 +35,10 @@ import {
 } from './graph/buildPipelineGraph'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
+import { CiWatchView } from './components/CiWatchView'
 import { RunHistoryView } from './components/RunHistoryView'
 import { healthFromSettings, SecretsSettings } from './components/SecretsSettings'
-import { formatCostDisplay } from './history/runMetrics'
+import { formatCostDisplay, getRunOrigin, RUN_ORIGIN_LABELS } from './history/runMetrics'
 import { selectDefaultNodeId, type TerminalScopeMode } from './terminal/stageOutput'
 
 const exampleCommand = 'docker exec codenetix codenetix fix <url-de-issue>'
@@ -47,7 +51,7 @@ type HealthViewState =
 
 type HubStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 
-type PanelTab = 'live' | 'history'
+type PanelTab = 'live' | 'history' | 'ci'
 
 function isHubUnauthorizedError(err: unknown): boolean {
   if (!err) return false
@@ -116,6 +120,12 @@ function summarizeEvent(ev: RunEvent): string {
       return `Sentry ${ev.sentryIssueId}: ${ev.frames} marcos, ${ev.breadcrumbs} migas${ev.truncated ? ' (recortado)' : ''}`
     case 'SentryContextUnavailable':
       return `Sin contexto de Sentry: ${ev.reason}`
+    case 'CiFailureContextAttached':
+      return `CI ${ev.workflow} (#${ev.workflowRunId}): ${ev.jobs} trabajo/s${ev.truncated ? ' (recortado)' : ''}`
+    case 'CiFailureContextUnavailable':
+      return `Sin registro de CI: ${ev.reason}`
+    case 'ProjectProfileResolved':
+      return `Perfil ${ev.profile} (${ev.origin === 'config' ? 'codenetix.yml' : 'detectado'}): ${ev.test}${ev.testsCounted ? '' : ' · pruebas sin contar'}`
     case 'SandboxCreated':
       return ev.image
     case 'SandboxReleased':
@@ -273,8 +283,11 @@ function LivePanel({
   const [loadingRuns, setLoadingRuns] = useState(initialRuns === null)
   const [cancellingRunIds, setCancellingRunIds] = useState<ReadonlySet<string>>(() => new Set())
   const [launchModalOpen, setLaunchModalOpen] = useState(false)
+  const [ciReloadTick, setCiReloadTick] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), [])
+  const handleCiWatchChanged = useCallback(() => setCiReloadTick((n) => n + 1), [])
+  const handleOpenRepoPicker = useCallback(() => setLaunchModalOpen(true), [])
 
   const lastContiguousSeqRef = useRef<number>(0)
   const selectedRunIdRef = useRef<string | null>(selectedRunId)
@@ -842,6 +855,17 @@ function LivePanel({
             >
               Historial
             </button>
+            <button
+              id="tab-ci"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'ci'}
+              aria-controls="panel-ci"
+              className={`view-tab${activeTab === 'ci' ? ' active' : ''}`}
+              onClick={() => setActiveTab('ci')}
+            >
+              CI
+            </button>
           </nav>
           <span className="pill pill-live">Listo</span>
           {activeTab === 'live' && selectedRun ? (
@@ -889,6 +913,14 @@ function LivePanel({
           onOpenLive={handleOpenLiveFromHistory}
           onLogout={onLogout}
         />
+      ) : activeTab === 'ci' ? (
+        <CiWatchView
+          token={token}
+          reloadTick={ciReloadTick}
+          onOpenRun={handleRunLaunched}
+          onOpenRepoPicker={handleOpenRepoPicker}
+          onLogout={onLogout}
+        />
       ) : (
       <div id="panel-live" role="tabpanel" aria-labelledby="tab-live" className="panel-body">
         <aside className="sidebar">
@@ -901,31 +933,44 @@ function LivePanel({
                 Todavía no hay Ejecuciones registradas.
               </p>
             ) : (
-              runs.map((run) => (
-                <button
-                  key={run.runId}
-                  type="button"
-                  className={`run-item${run.runId === selectedRunId ? ' selected' : ''}`}
-                  onClick={() => {
-                    if (run.runId !== selectedRunId) {
-                      setEvents([])
-                      setSelectedNodeId(null)
-                      setHasManualNodeSelection(false)
-                      lastContiguousSeqRef.current = 0
-                      setSelectedRunId(run.runId)
-                    }
-                  }}
-                >
-                  <div className="run-item-top">
-                    <span className="run-short-id">#{run.shortId}</span>
-                    <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
-                  </div>
-                  <div className="run-object-key" title={run.objectKey}>
-                    {run.objectKey}
-                  </div>
-                  <div className="run-meta">{new Date(run.createdAt).toLocaleString('es-ES')}</div>
-                </button>
-              ))
+              runs.map((run) => {
+                const origin = getRunOrigin(run.objectKey)
+                return (
+                  <button
+                    key={run.runId}
+                    type="button"
+                    className={`run-item${run.runId === selectedRunId ? ' selected' : ''}`}
+                    onClick={() => {
+                      if (run.runId !== selectedRunId) {
+                        setEvents([])
+                        setSelectedNodeId(null)
+                        setHasManualNodeSelection(false)
+                        lastContiguousSeqRef.current = 0
+                        setSelectedRunId(run.runId)
+                      }
+                    }}
+                  >
+                    <div className="run-item-top">
+                      <span className="run-short-id">
+                        #{run.shortId}
+                        {origin ? (
+                          <>
+                            {' '}
+                            <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
+                              {RUN_ORIGIN_LABELS[origin]}
+                            </span>
+                          </>
+                        ) : null}
+                      </span>
+                      <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
+                    </div>
+                    <div className="run-object-key" title={run.objectKey}>
+                      {run.objectKey}
+                    </div>
+                    <div className="run-meta">{new Date(run.createdAt).toLocaleString('es-ES')}</div>
+                  </button>
+                )
+              })
             )}
           </div>
         </aside>
@@ -1051,10 +1096,12 @@ function LivePanel({
       <LaunchWorkModal
         open={launchModalOpen}
         token={token}
+        initialTab="repos"
         onClose={handleCloseLaunchModal}
         onRunLaunched={handleRunLaunched}
         onRefreshRuns={handleRefreshRunsFromModal}
         onLogout={onLogout}
+        onCiWatchChanged={handleCiWatchChanged}
       />
 
       <SecretsSettings
@@ -1069,7 +1116,54 @@ function LivePanel({
   )
 }
 
+/** Aviso de la vuelta desde GitHub (`?github=…`, historia 9.1). */
+export function GitHubReturnBanner({ notice, onDismiss }: { notice: GitHubReturnNotice; onDismiss: () => void }) {
+  return (
+    <div
+      className={notice.kind === 'success' ? 'success-banner github-return-banner' : 'error-banner github-return-banner'}
+      role={notice.kind === 'success' ? 'status' : 'alert'}
+    >
+      <span>{notice.message}</span>
+      <button type="button" className="btn btn-sm" onClick={onDismiss} aria-label="Cerrar aviso">
+        Cerrar
+      </button>
+    </div>
+  )
+}
+
+function readGitHubReturn(): GitHubReturnNotice | null {
+  try {
+    return describeGitHubReturn(window.location.search)
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
+  const [githubNotice, setGitHubNotice] = useState<GitHubReturnNotice | null>(readGitHubReturn)
+
+  // Se muestra una vez y se limpia la URL (recargar no repite el aviso).
+  useEffect(() => {
+    if (!githubNotice) return
+    try {
+      window.history.replaceState(window.history.state, '', stripGitHubReturnParams(window.location.href))
+    } catch {
+      // Sin History API: el aviso se muestra igualmente.
+    }
+    // Solo al montar (el aviso inicial).
+  }, [])
+
+  const notice = githubNotice ? <GitHubReturnBanner notice={githubNotice} onDismiss={() => setGitHubNotice(null)} /> : null
+
+  return (
+    <>
+      {notice}
+      <AppContent />
+    </>
+  )
+}
+
+function AppContent() {
   const [healthState, setHealthState] = useState<HealthViewState>({ kind: 'loading' })
   const [token, setToken] = useState<string | null>(() => loadStoredToken())
   const [initialRuns, setInitialRuns] = useState<RunSummary[] | null>(null)

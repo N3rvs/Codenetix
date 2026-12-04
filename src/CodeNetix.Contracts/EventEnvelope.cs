@@ -7,6 +7,9 @@ public enum EventSource
     GitHub,
     Sentry,
     GitHubAction,
+
+    /// <summary>Ejecución fallida de GitHub Actions en la rama principal de un repo vigilado (historia 9.4).</summary>
+    GitHubActions,
 }
 
 /// <summary>Estado de un Evento tras pasar por Ingestion.</summary>

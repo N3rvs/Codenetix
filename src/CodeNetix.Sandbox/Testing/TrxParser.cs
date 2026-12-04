@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Xml;
 using System.Xml.Linq;
 using CodeNetix.Contracts;
 
@@ -11,37 +10,12 @@ namespace CodeNetix.Sandbox.Testing;
 /// </summary>
 internal static class TrxParser
 {
-    /// <summary>Resultado intermedio de uno o varios archivos TRX ya parseados.</summary>
-    internal sealed record ParsedTrx(
-        IReadOnlyList<TestCaseResult> Results,
-        int TotalTests,
-        int PassedTests,
-        int FailedTests,
-        int SkippedTests,
-        TimeSpan Duration);
-
     /// <summary>Extrae todos los casos de prueba, contadores y duración de un XML TRX.</summary>
-    public static ParsedTrx Parse(string trxXml)
+    public static ParsedTestRun Parse(string trxXml)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(trxXml);
 
-        XDocument document;
-        try
-        {
-            var settings = new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-            };
-            using var stringReader = new StringReader(trxXml);
-            using var xmlReader = XmlReader.Create(stringReader, settings);
-            document = XDocument.Load(xmlReader);
-        }
-        catch (XmlException ex)
-        {
-            throw new FormatException($"El archivo TRX no es un XML válido: {ex.Message}", ex);
-        }
-
+        var document = SafeXml.Load(trxXml, "TRX");
         var root = document.Root ?? throw new FormatException("El archivo TRX no tiene elemento raíz.");
         var ns = root.Name.Namespace;
 
@@ -89,77 +63,18 @@ internal static class TrxParser
         }
 
         var duration = ParseTimesDuration(root.Element(ns + "Times")) ?? summedDuration;
-        return new ParsedTrx(results, results.Count, passed, failed, skipped, duration);
+        return new ParsedTestRun(results, results.Count, passed, failed, skipped, duration);
     }
 
     /// <summary>Combina varios archivos TRX (soluciones con múltiples proyectos de test) en un único resultado.</summary>
-    public static ParsedTrx Merge(IEnumerable<ParsedTrx> parsedRuns)
-    {
-        ArgumentNullException.ThrowIfNull(parsedRuns);
+    public static ParsedTestRun Merge(IEnumerable<ParsedTestRun> parsedRuns) => TestOutcomes.Merge(parsedRuns);
 
-        var results = new List<TestCaseResult>();
-        var total = 0;
-        var passed = 0;
-        var failed = 0;
-        var skipped = 0;
-        var duration = TimeSpan.Zero;
-
-        foreach (var run in parsedRuns)
-        {
-            results.AddRange(run.Results);
-            total += run.TotalTests;
-            passed += run.PassedTests;
-            failed += run.FailedTests;
-            skipped += run.SkippedTests;
-            duration += run.Duration;
-        }
-
-        return new ParsedTrx(results, total, passed, failed, skipped, duration);
-    }
-
-    /// <summary>Construye la <see cref="TestBaseline"/> a partir de los resultados de una ejecución base.</summary>
-    public static TestBaseline ToBaseline(ParsedTrx parsed)
-    {
-        ArgumentNullException.ThrowIfNull(parsed);
-        var names = new HashSet<string>(parsed.Results.Select(r => r.Name), StringComparer.Ordinal);
-        return new TestBaseline(names);
-    }
+    /// <summary>Construye la <see cref="TestBaseline"/> (con el resultado de cada test) a partir de una ejecución base.</summary>
+    public static TestBaseline ToBaseline(ParsedTestRun parsed) => TestOutcomes.ToBaseline(parsed);
 
     /// <summary>Construye un <see cref="TestReport"/> comparando <paramref name="parsed"/> con <paramref name="baseline"/>.</summary>
-    public static TestReport ToReport(ParsedTrx parsed, TestBaseline baseline, TimeSpan? elapsedOverride = null)
-    {
-        ArgumentNullException.ThrowIfNull(parsed);
-        ArgumentNullException.ThrowIfNull(baseline);
-
-        // Solo cuentan como tests nuevos los tests en verde que no existían en la línea base
-        // (evita que un test omitido o con Skip satisfaga el requisito de test nuevo).
-        var newTests = parsed.Results
-            .Where(r => string.Equals(r.Outcome, "Passed", StringComparison.OrdinalIgnoreCase)
-                && !baseline.ExistingTests.Contains(r.Name))
-            .Select(r => r.Name)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(n => n, StringComparer.Ordinal)
-            .ToArray();
-
-        var failedCases = parsed.Results
-            .Where(r => !string.Equals(r.Outcome, "Passed", StringComparison.OrdinalIgnoreCase)
-                && !IsSkippedOutcome(r.Outcome))
-            .ToArray();
-
-        var duration = parsed.Duration > TimeSpan.Zero
-            ? parsed.Duration
-            : elapsedOverride ?? TimeSpan.Zero;
-
-        return new TestReport(
-            BuildSucceeded: true,
-            TotalTests: parsed.TotalTests,
-            PassedTests: parsed.PassedTests,
-            FailedTests: parsed.FailedTests,
-            SkippedTests: parsed.SkippedTests,
-            NewTests: newTests,
-            FailedTestCases: failedCases,
-            Duration: duration);
-    }
+    public static TestReport ToReport(ParsedTestRun parsed, TestBaseline baseline, TimeSpan? elapsedOverride = null) =>
+        TestOutcomes.ToReport(parsed, baseline, elapsedOverride);
 
     private static void AddUnitTestResult(
         XElement element,
@@ -190,11 +105,11 @@ internal static class TrxParser
             summedDuration += caseDuration;
         }
 
-        if (string.Equals(outcome, "Passed", StringComparison.OrdinalIgnoreCase))
+        if (TestOutcomes.IsPassed(outcome))
         {
             passed++;
         }
-        else if (IsSkippedOutcome(outcome))
+        else if (TestOutcomes.IsSkipped(outcome))
         {
             skipped++;
         }
@@ -223,11 +138,6 @@ internal static class TrxParser
 
         return rawName;
     }
-
-    private static bool IsSkippedOutcome(string outcome) =>
-        outcome.Equals("NotExecuted", StringComparison.OrdinalIgnoreCase)
-        || outcome.Equals("Skipped", StringComparison.OrdinalIgnoreCase)
-        || outcome.Equals("Pending", StringComparison.OrdinalIgnoreCase);
 
     private static TimeSpan? ParseTimesDuration(XElement? times)
     {

@@ -79,6 +79,9 @@ public static class RunStateExtensions
 [JsonDerivedType(typeof(PullRequestOpened), nameof(PullRequestOpened))]
 [JsonDerivedType(typeof(SentryContextAttached), nameof(SentryContextAttached))]
 [JsonDerivedType(typeof(SentryContextUnavailable), nameof(SentryContextUnavailable))]
+[JsonDerivedType(typeof(ProjectProfileResolved), nameof(ProjectProfileResolved))]
+[JsonDerivedType(typeof(CiFailureContextAttached), nameof(CiFailureContextAttached))]
+[JsonDerivedType(typeof(CiFailureContextUnavailable), nameof(CiFailureContextUnavailable))]
 public abstract record RunEvent
 {
     /// <summary>Monotónico por Ejecución, empieza en 1 y no tiene huecos.</summary>
@@ -177,6 +180,34 @@ public sealed record SentryContextAttached(string SentryIssueId, int Frames, int
 /// análisis sigue sin él. <see cref="Reason"/> no lleva secretos ni texto de Sentry.
 /// </summary>
 public sealed record SentryContextUnavailable(string? SentryIssueId, string Reason) : RunEvent;
+
+/// <summary>
+/// El Analista recibe el registro de la ejecución fallida <see cref="WorkflowRunId"/> de GitHub Actions (historia 9.4): cuántos
+/// trabajos fallidos y cuántos caracteres. Nunca lleva texto del registro.
+/// </summary>
+public sealed record CiFailureContextAttached(long WorkflowRunId, string Workflow, int Jobs, int Characters, bool Truncated) : RunEvent;
+
+/// <summary>
+/// El Evento es un fallo de CI pero no hay registro (falta permiso, GitHub no responde, registro caducado): el análisis
+/// sigue con el resumen del fallo. <see cref="Reason"/> no lleva secretos ni texto del registro.
+/// </summary>
+public sealed record CiFailureContextUnavailable(long? WorkflowRunId, string Reason) : RunEvent;
+
+/// <summary>
+/// Perfil de proyecto resuelto (historia 9.2): cómo se instala, se compila y se prueba el repositorio, y su origen
+/// (<c>config</c> o <c>detected</c>). Los comandos pasan por el redactor de secretos al persistirse.
+/// </summary>
+/// <param name="TestsCounted"><c>false</c> si no hay informe de resultados: se decide por el código de salida.</param>
+public sealed record ProjectProfileResolved(
+    ProjectProfileKind Profile,
+    ProjectProfileOrigin Origin,
+    string Workdir,
+    string? Install,
+    string? Build,
+    string Test,
+    string? TestResults,
+    TestResultFormat? TestFormat,
+    bool TestsCounted) : RunEvent;
 
 /// <summary>
 /// Único punto de escritura de <c>run_events</c> (AD-3), implementado solo por Pipeline. Aplica

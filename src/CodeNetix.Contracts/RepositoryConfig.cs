@@ -40,6 +40,7 @@ public sealed record AgentModels(string? Analyst, string? Coder, string? Reviewe
 /// <param name="Reviewers">Los del repositorio o, si no los define, los de por defecto.</param>
 /// <param name="BudgetUsd"><c>null</c> = sin límite.</param>
 /// <param name="Models">Los del repositorio, o <c>null</c>.</param>
+/// <param name="Project">Sección <c>project</c> de <c>codenetix.yml</c> (historia 9.2), o <c>null</c> si no la define.</param>
 public sealed record EffectiveConfig(
     ImmutableArray<string> ProtectedPaths,
     ImmutableArray<ReviewerKind> Reviewers,
@@ -47,7 +48,8 @@ public sealed record EffectiveConfig(
     int MaxCodingAttempts,
     decimal? BudgetUsd,
     AgentModels? Models,
-    ConfigSource Source)
+    ConfigSource Source,
+    ProjectSettings? Project = null)
 {
     /// <summary>Revisores por defecto (FR-3).</summary>
     public static readonly ImmutableArray<ReviewerKind> DefaultReviewers =
@@ -91,7 +93,7 @@ public interface IRepositoryWorkspace
 
     /// <summary>
     /// Sincroniza el árbol exportado del Sandbox (<paramref name="workspaceTar"/>) en el clon del host de
-    /// <paramref name="runId"/> (excluyendo <c>.git</c>, <c>bin/</c> y <c>obj/</c>) y calcula el diff unificado contra
+    /// <paramref name="runId"/> (excluyendo <c>.git</c> y, si no estaban versionados, <c>bin/</c>, <c>obj/</c> y <c>node_modules/</c>) y calcula el diff unificado contra
     /// <paramref name="baseSha"/> incluyendo archivos nuevos (AD-8). Lanza <see cref="RepositoryPreparationException"/>
     /// si el árbol no existe, el tar es inválido o git falla.
     /// </summary>

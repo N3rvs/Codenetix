@@ -37,10 +37,12 @@ public static class SandboxServiceCollectionExtensions
         services.TryAddSingleton<LlmReverseProxy>();
         services.TryAddSingleton<NuGetConnectProxy>();
         services.AddHostedService(sp => sp.GetRequiredService<NuGetConnectProxy>());
+        services.TryAddSingleton<GatewayRelay>();
         services.TryAddSingleton<ISandboxManager, SandboxManager>();
         services.TryAddSingleton<ISandboxReconciler, SandboxReconciler>();
         services.TryAddSingleton<ISandboxToolsProvisioner, SandboxToolsProvisioner>();
-        services.TryAddSingleton<ITestRunner, DotnetTestRunner>();
+        // Historia 9.2: perfiles de proyecto; el perfil .NET por defecto sigue usando DotnetTestRunner tal cual.
+        services.TryAddSingleton<ITestRunner>(sp => new ProjectTestRunner(sp.GetRequiredService<SandboxGatewayRegistry>()));
         services.TryAddSingleton<ISandboxHealthCheck, SandboxHealthCheck>();
         return services;
     }

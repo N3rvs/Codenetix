@@ -199,6 +199,32 @@ internal sealed class FakeTestRunner : ITestRunner
         FailedTestCases: [],
         Duration: TimeSpan.FromMilliseconds(50));
 
+    /// <summary>Historia 9.2: resolución de perfil a devolver; <c>null</c> = ejecutor sin perfiles (comportamiento original).</summary>
+    public ProjectProfileResolution? ProfileResolution { get; set; }
+
+    public ProjectSettings? ReceivedSettings { get; private set; }
+
+    public List<ProjectProfile?> ProfilesUsed { get; } = [];
+
+    public Task<ProjectProfileResolution?> ResolveProfileAsync(ISandboxSession session, ProjectSettings? settings, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ReceivedSettings = settings;
+        return Task.FromResult(ProfileResolution);
+    }
+
+    public Task<TestBaseline> CaptureBaselineAsync(ISandboxSession session, ProjectProfile profile, CancellationToken cancellationToken)
+    {
+        ProfilesUsed.Add(profile);
+        return CaptureBaselineAsync(session, cancellationToken);
+    }
+
+    public Task<TestReport> RunAsync(ISandboxSession session, ProjectProfile profile, TestBaseline baseline, CancellationToken cancellationToken)
+    {
+        ProfilesUsed.Add(profile);
+        return RunAsync(session, baseline, cancellationToken);
+    }
+
     public void EnqueueReport(TestReport report) => _queuedReports.Enqueue(report);
 
     public Task<TestBaseline> CaptureBaselineAsync(ISandboxSession session, CancellationToken cancellationToken)

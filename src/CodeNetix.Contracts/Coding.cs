@@ -3,6 +3,7 @@ namespace CodeNetix.Contracts;
 /// <summary>Entrada de un intento del Programador (AD-16 paso 4).</summary>
 /// <param name="Attempt">Número de intento, empezando en 1.</param>
 /// <param name="Feedback">Motivo del fallo del intento anterior (dato no confiable), o <c>null</c> en el primero.</param>
+/// <param name="Profile">Perfil de proyecto resuelto (historia 9.2), o <c>null</c> si el ejecutor de tests no los distingue.</param>
 public sealed record CodingInput(
     Guid RunId,
     int Attempt,
@@ -11,7 +12,8 @@ public sealed record CodingInput(
     Spec Spec,
     EffectiveConfig Config,
     ISandboxSession Sandbox,
-    string? Feedback = null);
+    string? Feedback = null,
+    ProjectProfile? Profile = null);
 
 /// <summary>Resultado de un intento del Programador: <see cref="Completed"/>, <see cref="Failed"/> o <see cref="BudgetExhausted"/>.</summary>
 public abstract record CodingResult

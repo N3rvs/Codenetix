@@ -11,7 +11,7 @@ namespace CodeNetix.Host.Tests;
 /// <c>GET /repos/{o}/{r}/collaborators/{login}/permission</c> y <c>GET /repos/{o}/{r}/issues/{n}</c>. Por defecto responde <c>login = bot</c> y
 /// permiso <c>write</c>; las propiedades se pueden cambiar en cualquier momento. Registra cada petición.
 /// </summary>
-internal sealed class FakeGitHub : IAsyncDisposable
+internal sealed partial class FakeGitHub : IAsyncDisposable
 {
     public const string DefaultLogin = "bot";
 
@@ -90,12 +90,19 @@ internal sealed class FakeGitHub : IAsyncDisposable
                 lock (all)
                 {
                     matching = [.. all
-                        .Where(i => string.Equals(i.Label, label, StringComparison.OrdinalIgnoreCase))
+                        .Where(i => label.Length == 0 || string.Equals(i.Label, label, StringComparison.OrdinalIgnoreCase))
                         .Where(i => state == "all" || string.Equals(i.State, state, StringComparison.Ordinal))
                         .OrderByDescending(i => i.UpdatedAt, StringComparer.Ordinal)];
                 }
 
-                var slice = matching.Skip((page - 1) * size).Take(size)
+                // Sin etiqueta (selector "Mis repos", historia 9.1): con título, URL y etiquetas como GitHub.
+                var slice = label.Length == 0
+                    ? matching.Skip((page - 1) * size).Take(size)
+                        .Select(i => i.PullRequest
+                            ? (object)new { number = i.Number, title = $"PR {i.Number}", html_url = $"https://github.com/{owner}/{repo}/pull/{i.Number}", updated_at = i.UpdatedAt, state = i.State, labels = Array.Empty<object>(), pull_request = new { url = "x" } }
+                            : new { number = i.Number, title = $"Issue {i.Number}", html_url = $"https://github.com/{owner}/{repo}/issues/{i.Number}", updated_at = i.UpdatedAt, state = i.State, labels = new[] { new { name = i.Label } } })
+                        .ToArray()
+                    : matching.Skip((page - 1) * size).Take(size)
                     .Select(i => i.PullRequest
                         ? (object)new { number = i.Number, updated_at = i.UpdatedAt, state = i.State, pull_request = new { url = "x" } }
                         : i.Body is not null
@@ -296,6 +303,12 @@ internal sealed class FakeGitHub : IAsyncDisposable
                 return Results.Json(labels.Select(l => new { name = l }), statusCode: LabelPostStatus);
             });
         }
+
+        // GitHub App (historia 9.1): manifest, instalaciones, tokens de instalación y listados.
+        MapAppEndpoints();
+
+        // GitHub Actions y comprobaciones de un commit (historia 9.4).
+        MapActionsEndpoints();
 
         // Cualquier otra ruta (p. ej. el protocolo HTTP de git en un clon): se registra y responde 404.
         _app.MapFallback((HttpContext context) =>

@@ -59,6 +59,17 @@ internal sealed class FakeDockerEngine : IAsyncDisposable
 
     public int ExecExitCode { get; set; }
 
+    /// <summary>Código de salida de <c>POST /containers/{id}/wait</c>.</summary>
+    public int WaitExitCode { get; set; }
+
+    /// <summary>Tramas del flujo multiplexado de <c>GET /containers/{id}/logs</c>: (tipo, datos).</summary>
+    public List<(byte Stream, byte[] Data)> LogFrames { get; } = [];
+
+    /// <summary><c>OperatingSystem</c> y <c>Name</c> de <c>GET /info</c>.</summary>
+    public string InfoOperatingSystem { get; set; } = "Ubuntu 24.04 LTS";
+
+    public string InfoName { get; set; } = "ubuntu";
+
     /// <summary>Bytes devueltos por <c>GET /containers/{id}/archive</c>.</summary>
     public byte[] GetArchiveBytes { get; set; } = [];
 
@@ -126,6 +137,23 @@ internal sealed class FakeDockerEngine : IAsyncDisposable
 
         switch (request.Method, path)
         {
+            case ("GET", "/info"):
+                await WriteJsonAsync(context, new { OperatingSystem = InfoOperatingSystem, Name = InfoName });
+                return;
+
+            case ("GET", _) when path.StartsWith("/containers/", StringComparison.Ordinal) && path.EndsWith("/logs", StringComparison.Ordinal):
+                context.Response.ContentType = "application/vnd.docker.multiplexed-stream";
+                foreach (var (stream, data) in LogFrames)
+                {
+                    var header = new byte[8];
+                    header[0] = stream;
+                    BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), (uint)data.Length);
+                    await context.Response.Body.WriteAsync(header);
+                    await context.Response.Body.WriteAsync(data);
+                }
+
+                return;
+
             case ("GET", _) when path.StartsWith("/images/", StringComparison.Ordinal):
                 if (ImageExists)
                 {
@@ -294,7 +322,7 @@ internal sealed class FakeDockerEngine : IAsyncDisposable
 
             case ("POST", _) when path.EndsWith("/wait", StringComparison.Ordinal):
                 context.Response.StatusCode = 200;
-                await WriteJsonAsync(context, new { StatusCode = 0 });
+                await WriteJsonAsync(context, new { StatusCode = WaitExitCode });
                 return;
 
             case ("POST", _) when path.EndsWith("/exec", StringComparison.Ordinal):

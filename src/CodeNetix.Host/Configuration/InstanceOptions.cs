@@ -42,6 +42,25 @@ internal sealed class InstanceOptions
 
     /// <summary>Webhook de Sentry y correspondencia proyecto → repositorio (<c>CODENETIX__Sentry__*</c>, FR-7, FR-8). Solo <c>serve</c>.</summary>
     public SentryInstanceOptions Sentry { get; set; } = new();
+
+    /// <summary>Vigilancia de CI y despliegues en GitHub Actions (<c>CODENETIX__CiWatch__*</c>, historia 9.4). Solo <c>serve</c>.</summary>
+    public CiWatchInstanceOptions CiWatch { get; set; } = new();
+}
+
+internal sealed class CiWatchInstanceOptions
+{
+    public const string SectionName = InstanceOptions.SectionName + ":CiWatch";
+
+    public const string EventsKey = SectionName + ":Events";
+
+    /// <summary><c>CODENETIX__CiWatch__IntervalSeconds</c> (por defecto 300, entre 60 y 86400).</summary>
+    public int IntervalSeconds { get; set; } = CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.DefaultIntervalSeconds;
+
+    /// <summary><c>CODENETIX__CiWatch__DailyLimitPerRepo</c> (por defecto 3, entre 1 y 1000).</summary>
+    public int DailyLimitPerRepo { get; set; } = CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.DefaultDailyLimitPerRepo;
+
+    /// <summary><c>CODENETIX__CiWatch__Events</c> (por defecto <c>push,schedule,workflow_dispatch</c>).</summary>
+    public List<string> Events { get; set; } = [.. CodeNetix.Ingestion.Features.WatchCi.CiWatchOptions.DefaultEvents];
 }
 
 internal sealed class SentryInstanceOptions
@@ -232,6 +251,19 @@ internal sealed class LimitsInstanceOptions
     public decimal? BudgetUsd { get; set; }
 }
 
+/// <summary>GitHub App de la instancia (historia 9.1).</summary>
+internal enum GitHubAppSetupState
+{
+    /// <summary>Sin app (o la ignora un token en <c>CODENETIX__GitHub__Token</c>/YAML).</summary>
+    None,
+
+    /// <summary>Registrada, pero aún sin ninguna instalación comprobada.</summary>
+    Pending,
+
+    /// <summary>Registrada e instalada al menos en una cuenta.</summary>
+    Installed,
+}
+
 internal sealed class GitHubInstanceOptions
 {
     public const string SectionName = InstanceOptions.SectionName + ":GitHub";
@@ -242,6 +274,12 @@ internal sealed class GitHubInstanceOptions
 
     /// <summary><c>CODENETIX__GitHub__Token</c>.</summary>
     public string? Token { get; set; }
+
+    /// <summary>
+    /// Estado de la GitHub App conectada desde el Panel (historia 9.1). Lo fija Host al superponer lo guardado; nunca se
+    /// enlaza desde la configuración (setter no público).
+    /// </summary>
+    public GitHubAppSetupState AppState { get; internal set; }
 
     /// <summary>
     /// <c>CODENETIX__GitHub__WebhookSecret</c>: secreto del webhook de GitHub (FR-7). Sin valor, <c>:5001/webhooks/github</c>
