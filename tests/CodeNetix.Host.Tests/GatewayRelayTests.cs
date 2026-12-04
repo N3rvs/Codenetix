@@ -68,7 +68,9 @@ public sealed class GatewayRelayDecisionTests
 
         Assert.Equal("codenetix-sandbox:latest", body["Image"]!.GetValue<string>());
         Assert.Equal("1000:1000", body["User"]!.GetValue<string>());
-        var script = body["Cmd"]!.AsArray()[2]!.GetValue<string>();
+        var cmd = body["Cmd"]!.AsArray();
+        Assert.Equal("--max-old-space-size=96", cmd[1]!.GetValue<string>());
+        var script = cmd[^1]!.GetValue<string>();
         Assert.Contains("const ports=[9090,9091]", script, StringComparison.Ordinal);
         Assert.Contains("host.docker.internal", script, StringComparison.Ordinal);
         Assert.Equal(1, script.Split("net.createServer").Length - 1);
@@ -85,7 +87,8 @@ public sealed class GatewayRelayDecisionTests
         Assert.Empty(host["Mounts"]!.AsArray());
 
         // Pequeño, sin privilegios y con la raíz de solo lectura.
-        Assert.Equal(64L * 1024 * 1024, host["Memory"]!.GetValue<long>());
+        Assert.Equal(256L * 1024 * 1024, host["Memory"]!.GetValue<long>());
+        Assert.Equal("unless-stopped", host["RestartPolicy"]!["Name"]!.GetValue<string>());
         Assert.Equal(host["Memory"]!.GetValue<long>(), host["MemorySwap"]!.GetValue<long>());
         Assert.Equal(64, host["PidsLimit"]!.GetValue<int>());
         Assert.False(host["Privileged"]!.GetValue<bool>());

@@ -40,7 +40,8 @@ internal sealed partial class GatewayRelay(DockerClient docker, ILogger<GatewayR
 
     public const string HostAlias = "host.docker.internal";
 
-    internal const int MemoryMb = 64;
+    // 64 MiB no bastaba: Node lo superó con el tráfico de Claude Code y Docker lo mató (OOM) a mitad de Ejecución.
+    internal const int MemoryMb = 256;
 
     internal const int PidsLimit = 64;
 
@@ -151,7 +152,7 @@ internal sealed partial class GatewayRelay(DockerClient docker, ILogger<GatewayR
         var body = new JsonObject
         {
             ["Image"] = image,
-            ["Cmd"] = new JsonArray("node", "-e", ScriptOf([llmPort, proxyPort])),
+            ["Cmd"] = new JsonArray("node", "--max-old-space-size=96", "-e", ScriptOf([llmPort, proxyPort])),
             ["User"] = SandboxManager.SandboxUser,
             ["Labels"] = labels,
             ["AttachStdin"] = false,
@@ -182,7 +183,8 @@ internal sealed partial class GatewayRelay(DockerClient docker, ILogger<GatewayR
                 ["Tmpfs"] = new JsonObject { ["/tmp"] = "rw,nosuid,nodev,noexec,size=1m,mode=1777" },
                 ["Init"] = true,
                 ["AutoRemove"] = false,
-                ["RestartPolicy"] = new JsonObject { ["Name"] = "no" },
+                // Si cae a mitad de una Ejecución, Docker lo vuelve a levantar (sin esto el Sandbox pierde el Gateway).
+                ["RestartPolicy"] = new JsonObject { ["Name"] = "unless-stopped" },
             },
         };
 
