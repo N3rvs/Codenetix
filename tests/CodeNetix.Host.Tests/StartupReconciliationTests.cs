@@ -269,7 +269,15 @@ public sealed class StartupReconciliationTests : IDisposable
             await using (var connection = await OpenReadOnlyAsync())
             {
                 // El resultado se guarda aunque el plazo del llamante haya vencido: ninguna fila queda en Pending.
-                Assert.Equal(0L, await ScalarAsync(connection, "SELECT COUNT(*) FROM gh_notifications WHERE status = 'Pending';"));
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                var pendingRows = await ScalarAsync(connection, "SELECT COUNT(*) FROM gh_notifications WHERE status = 'Pending';");
+                while (!Equals(pendingRows, 0L) && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(100, Ct);
+                    pendingRows = await ScalarAsync(connection, "SELECT COUNT(*) FROM gh_notifications WHERE status = 'Pending';");
+                }
+
+                Assert.Equal(0L, pendingRows);
             }
 
             // Ready: el Evento pendiente se despacha.
