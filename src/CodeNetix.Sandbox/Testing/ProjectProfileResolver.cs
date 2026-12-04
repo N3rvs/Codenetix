@@ -16,7 +16,17 @@ internal sealed record ProjectFacts(
     IReadOnlySet<string> Files,
     string? PackageJson,
     string? YarnLockHead,
-    IReadOnlySet<string> Tools);
+    IReadOnlySet<string> Tools)
+{
+    /// <summary>Contenido de los <c>global.json</c> de la raíz del repositorio y de <c>workdir</c> (recortados).</summary>
+    public IReadOnlyList<string> GlobalJsons { get; init; } = [];
+
+    /// <summary>
+    /// Paquetes de pruebas .NET que aparecen en los <c>csproj</c>, <c>Directory.Packages.props</c> y
+    /// <c>Directory.Build.props</c>, en minúsculas (<c>xunit.v3</c>, <c>mstest</c>, <c>microsoft.testing.extensions.trxreport</c>).
+    /// </summary>
+    public IReadOnlySet<string> DotnetTestPackages { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+}
 
 internal enum WorkdirStatus
 {
@@ -43,9 +53,87 @@ internal static class ProjectProfileResolver
     public const string DotnetBuild =
         "dotnet build --nologo -v minimal -p:UseArtifactsOutput=true -p:ArtifactsPath=" + DotnetTestRunner.ArtifactsPath;
 
-    public const string DotnetTest =
+    private const string DotnetTestPrefix =
         "dotnet test --no-build --nologo -p:UseArtifactsOutput=true -p:ArtifactsPath=" + DotnetTestRunner.ArtifactsPath
-        + " --results-directory \"$CODENETIX_RESULTS\" --logger trx";
+        + " --results-directory \"$CODENETIX_RESULTS\" ";
+
+    public const string DotnetTest = DotnetTestPrefix + "--logger trx";
+
+    /// <summary>Valor de <c>test.runner</c> en <c>global.json</c> que activa Microsoft.Testing.Platform.</summary>
+    public const string MtpRunner = "Microsoft.Testing.Platform";
+
+    /// <summary>Opción de informe TRX de xunit.v3 en Microsoft.Testing.Platform.</summary>
+    public const string MtpXunitTrxOption = "--report-xunit-trx";
+
+    /// <summary>Opción de informe TRX de la extensión Microsoft.Testing.Extensions.TrxReport (incluida en MSTest).</summary>
+    public const string MtpTrxOption = "--report-trx";
+
+    /// <summary>Código de salida de Microsoft.Testing.Platform cuando no se ha ejecutado ningún test.</summary>
+    public const int MtpZeroTestsExitCode = 8;
+
+    /// <summary>Código de salida de Microsoft.Testing.Platform por un fallo de arranque o de opciones (p. ej. falta el reportero TRX).</summary>
+    public const int MtpInvalidOptionsExitCode = 5;
+
+    public const string MtpNoReportMessage =
+        "El proyecto usa Microsoft.Testing.Platform y no ha producido ningún informe TRX: necesita un reportero TRX "
+        + "(el paquete Microsoft.Testing.Extensions.TrxReport, o el de su framework de pruebas). También puedes "
+        + "indicar `project.test` y `test_results` en codenetix.yml.";
+
+    /// <summary>Comando de pruebas de Microsoft.Testing.Platform con <paramref name="reportOption"/>.</summary>
+    public static string DotnetTestMtp(string reportOption) => DotnetTestPrefix + reportOption;
+
+    /// <summary><c>true</c> si <paramref name="testCommand"/> es un comando de pruebas MTP generado por CodeNetix.</summary>
+    public static bool IsMtpTestCommand(string testCommand) =>
+        testCommand.StartsWith(DotnetTestPrefix, StringComparison.Ordinal) && !testCommand.EndsWith("--logger trx", StringComparison.Ordinal);
+
+    /// <summary><c>true</c> si algún <c>global.json</c> declara <c>test.runner</c> = Microsoft.Testing.Platform (sin distinguir mayúsculas).</summary>
+    public static bool IsMtpRepo(IEnumerable<string> globalJsons)
+    {
+        foreach (var json in globalJsons)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var document = JsonDocument.Parse(
+                    json.TrimStart('﻿'),
+                    new JsonDocumentOptions { MaxDepth = 16, AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                if (document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("test", out var test)
+                    && test.ValueKind == JsonValueKind.Object
+                    && test.TryGetProperty("runner", out var runner)
+                    && runner.ValueKind == JsonValueKind.String
+                    && string.Equals(runner.GetString()?.Trim(), MtpRunner, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+                // global.json mal formado: no activa MTP.
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Comando de pruebas .NET para <paramref name="facts"/>: VSTest (<c>--logger trx</c>) o MTP con el reportero que corresponde.</summary>
+    internal static string DotnetTestFor(ProjectFacts facts)
+    {
+        if (!IsMtpRepo(facts.GlobalJsons))
+        {
+            return DotnetTest;
+        }
+
+        return DotnetTestMtp(facts.DotnetTestPackages.Contains("xunit.v3") ? MtpXunitTrxOption : MtpTrxOption);
+    }
+
+    /// <summary><c>true</c> si <paramref name="files"/> parece un proyecto .NET (solución o csproj).</summary>
+    internal static bool HasDotnetFiles(IEnumerable<string> files) =>
+        files.Any(f => HasExtension(f, ".sln") || HasExtension(f, ".slnx") || HasExtension(f, ".csproj"));
 
     public const string DotnetResults = "$CODENETIX_RESULTS/**/*.trx";
 
@@ -181,7 +269,7 @@ internal static class ProjectProfileResolver
 
     private static ProfileDefaults DefaultsFor(ProjectProfileKind kind, ProjectFacts facts) => kind switch
     {
-        ProjectProfileKind.Dotnet => new ProfileDefaults(null, DotnetBuild, DotnetTest, DotnetResults, TestResultFormat.Trx,
+        ProjectProfileKind.Dotnet => new ProfileDefaults(null, DotnetBuild, DotnetTestFor(facts), DotnetResults, TestResultFormat.Trx,
             Missing(facts, ".NET", "dotnet")),
         ProjectProfileKind.Node => NodeDefaults(facts),
         ProjectProfileKind.Python => PythonDefaults(facts),

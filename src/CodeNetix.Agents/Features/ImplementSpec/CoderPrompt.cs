@@ -20,6 +20,8 @@ internal static class CoderPrompt
         Your task: implement the Spec below by editing the files of the repository.
         - Make the smallest change that satisfies the proposed change and every acceptance criterion of the Spec.
         - Add or update automated tests that cover the change, following the conventions of the repository.
+        - When the task is to fix a failing test or a failing CI run, making the existing failing tests pass is valid
+          verification of the change; add a new test only if it makes sense.
         - Never modify files that match the protected paths.
         - Do not ask questions: nobody will answer. When something is ambiguous, take the most reasonable decision.
         - When you finish, reply with a short summary of what you changed.

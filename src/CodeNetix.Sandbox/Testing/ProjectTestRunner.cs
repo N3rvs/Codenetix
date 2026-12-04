@@ -196,6 +196,39 @@ internal sealed class ProjectTestRunner(SandboxGatewayRegistry? gateway = null) 
 
             var parsed = await ReadResultsAsync(session, profile, resultsDir, cancellationToken).ConfigureAwait(false);
             stopwatch.Stop();
+            if (parsed.Count == 0 && ProjectProfileResolver.IsMtpTestCommand(profile.Test))
+            {
+                if (test.ExitCode == ProjectProfileResolver.MtpZeroTestsExitCode)
+                {
+                    // MTP sale con 8 cuando no ejecuta ningún test: no es un fallo, pero tampoco hay evidencia.
+                    return new TestReport(
+                        BuildSucceeded: true,
+                        TotalTests: 0,
+                        PassedTests: 0,
+                        FailedTests: 0,
+                        SkippedTests: 0,
+                        NewTests: [],
+                        FailedTestCases: [],
+                        Duration: stopwatch.Elapsed);
+                }
+
+                if (test.ExitCode == ProjectProfileResolver.MtpInvalidOptionsExitCode)
+                {
+                    var message = DotnetTestRunner.CombineOutput(testOutput, ProjectProfileResolver.MtpNoReportMessage);
+                    var noReporter = new TestReport(
+                        BuildSucceeded: true,
+                        TotalTests: 0,
+                        PassedTests: 0,
+                        FailedTests: 0,
+                        SkippedTests: 0,
+                        NewTests: [],
+                        FailedTestCases: [],
+                        Duration: stopwatch.Elapsed,
+                        BuildOutput: message);
+                    return TestOutcomes.WithCrashFailure(noReporter, test.ExitCode, profile.Test, message);
+                }
+            }
+
             if (parsed.Count == 0)
             {
                 var missing = $"No se encontró ningún informe de resultados en '{profile.TestResults}'.";
@@ -404,7 +437,44 @@ internal sealed class ProjectTestRunner(SandboxGatewayRegistry? gateway = null) 
             yarnLockHead = (await ProbeAsync(session, HeadCommand(path, "yarn.lock", 512), cancellationToken).ConfigureAwait(false)).StdOut;
         }
 
-        return new ProjectFacts(status, files, packageJson, yarnLockHead, toolSet);
+        var globalJsons = new List<string>();
+        var testPackages = new HashSet<string>(StringComparer.Ordinal);
+        if (status == WorkdirStatus.Ok && ProjectProfileResolver.HasDotnetFiles(files))
+        {
+            // global.json de la raíz y de workdir: decide si las pruebas usan Microsoft.Testing.Platform.
+            foreach (var directory in path == SandboxManager.WorkspacePath ? [path] : new[] { SandboxManager.WorkspacePath, path })
+            {
+                var global = await ProbeAsync(session, HeadCommand(directory, "global.json", MaxPackageJsonBytes), cancellationToken).ConfigureAwait(false);
+                if (global.ExitCode == 0 && !string.IsNullOrWhiteSpace(global.StdOut))
+                {
+                    globalJsons.Add(global.StdOut);
+                }
+            }
+
+            if (ProjectProfileResolver.IsMtpRepo(globalJsons))
+            {
+                // Paquetes de pruebas referenciados (solo se leen archivos del repositorio, dentro del Sandbox).
+                var packages = await ProbeAsync(
+                    session,
+                    new SandboxCommand("sh", [
+                        "-c",
+                        "{ find \"$1\" \\( -name node_modules -o -name .git -o -name bin -o -name obj \\) -prune -o -type f \\( -name '*.csproj' -o -name Directory.Packages.props -o -name Directory.Build.props \\) -print0; "
+                        + "[ \"$1\" = \"$2\" ] || find \"$2\" -maxdepth 1 -type f \\( -name Directory.Packages.props -o -name Directory.Build.props \\) -print0; } 2>/dev/null "
+                        + "| xargs -0 -r grep -hioE 'xunit\\.v3|Microsoft\\.Testing\\.Extensions\\.TrxReport|MSTest' 2>/dev/null | tr 'A-Z' 'a-z' | sort -u; exit 0",
+                        "sh",
+                        path,
+                        SandboxManager.WorkspacePath,
+                    ]),
+                    cancellationToken).ConfigureAwait(false);
+                testPackages.UnionWith(Lines(packages.StdOut));
+            }
+        }
+
+        return new ProjectFacts(status, files, packageJson, yarnLockHead, toolSet)
+        {
+            GlobalJsons = globalJsons,
+            DotnetTestPackages = testPackages,
+        };
     }
 
     private static SandboxCommand HeadCommand(string directory, string file, int bytes) =>

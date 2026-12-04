@@ -1318,14 +1318,14 @@ internal sealed partial class RunOrchestrator(
             }
         }
 
-        if (report.NewTests.Count == 0)
+        if (report.NewTests.Count == 0 && report.FixedTests.Count == 0)
         {
             if (sb.Length > 0)
             {
                 sb.AppendLine();
             }
 
-            sb.Append("No se ha añadido ningún test nuevo que pase y verifique el cambio.");
+            sb.Append("No se ha añadido ningún test nuevo que pase ni se ha arreglado ningún test que fallaba, así que nada verifica el cambio.");
         }
 
         return sb.Length > 0 ? sb.ToString() : "Los tests no han superado los criterios de aprobación.";

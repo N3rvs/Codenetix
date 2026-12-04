@@ -197,7 +197,7 @@ internal static class PullRequestBodyBuilder
 
         if (testReport.FixedTests.Count > 0)
         {
-            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Tests que fallaban y ahora pasan: {testReport.FixedTests.Count}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Tests arreglados (fallaban antes del cambio y ahora pasan): {testReport.FixedTests.Count}"));
             foreach (var testName in testReport.FixedTests.Take(MaxNewTestsListed))
             {
                 sb.AppendLine($"  - {InlineCode(CollapseSingleLine(testName))}");

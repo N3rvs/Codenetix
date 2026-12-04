@@ -189,10 +189,10 @@ public sealed record TestReport(
 
     /// <summary>
     /// <c>true</c> solo si la compilación tuvo éxito, no falló ningún test que pasaba (o era nuevo) y existe al menos un
-    /// test nuevo respecto a la línea base. Sin informe (<see cref="TestsCounted"/> = <c>false</c>) basta con que las
-    /// pruebas terminen con código 0.
+    /// test nuevo que pasa o un test arreglado (fallaba en la línea base y ahora pasa). Sin informe
+    /// (<see cref="TestsCounted"/> = <c>false</c>) basta con que las pruebas terminen con código 0.
     /// </summary>
-    public bool Passed => BuildSucceeded && FailedTests == 0 && (NewTests.Count > 0 || !TestsCounted);
+    public bool Passed => BuildSucceeded && FailedTests == 0 && (NewTests.Count > 0 || FixedTests.Count > 0 || !TestsCounted);
 }
 
 /// <summary>
