@@ -150,7 +150,7 @@ internal sealed class WorkflowRunSource(GitHubApiClient client) : IWorkflowRunSo
 
         if (response.Status == HttpStatusCode.OK && response.Text is not null)
         {
-            return new WorkflowJobLog(WorkflowRunQueryStatus.Ok, response.Text, response.Truncated, null);
+            return new WorkflowJobLog(WorkflowRunQueryStatus.Ok, response.Text, response.Truncated, null, response.Highlights);
         }
 
         if (!response.RateLimited && response.Status is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)

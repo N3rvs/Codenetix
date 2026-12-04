@@ -19,6 +19,80 @@ internal static partial class CiLogSanitizer
 {
     private const int PartialFirstLineSearchLimit = 512;
 
+    /// <summary>Tope en bytes UTF-8 (ya limpias y redactadas) de las líneas de fallo del extracto.</summary>
+    public const int MaxHighlightBytes = 12 * 1024;
+
+    internal const string HighlightsHeading = "== Líneas de fallo detectadas ==";
+    internal const string TailHeading = "== Final del registro ==";
+
+    /// <summary>
+    /// Extracto de un trabajo: si el registro se recortó y hay líneas de fallo, <c>== Líneas de fallo detectadas ==</c> (hasta
+    /// 12 KiB, las primeras) seguido de <c>== Final del registro ==</c> y la cola con el presupuesto restante; todo dentro de
+    /// <paramref name="maxBytes"/>. Las líneas de fallo reciben el mismo tratamiento que la cola (ANSI, marcas de tiempo,
+    /// control, redacción de secretos antes de cualquier corte en bytes, cortes UTF-8 seguros).
+    /// </summary>
+    public static (string Text, bool Truncated) BuildJobExcerpt(
+        string tail,
+        bool streamWasTruncated,
+        string? highlights,
+        int maxBytes,
+        ISecretRedactor redactor)
+    {
+        ArgumentNullException.ThrowIfNull(tail);
+        ArgumentNullException.ThrowIfNull(redactor);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
+
+        if (!streamWasTruncated || string.IsNullOrWhiteSpace(highlights))
+        {
+            return SanitizeJobLog(tail, streamWasTruncated, maxBytes, redactor);
+        }
+
+        var cleanHighlights = CleanAndRedact(highlights, dropPartialFirstLine: false, redactor);
+        if (string.IsNullOrWhiteSpace(cleanHighlights))
+        {
+            return SanitizeJobLog(tail, streamWasTruncated, maxBytes, redactor);
+        }
+
+        var (kept, _) = KeepUtf8Head(cleanHighlights, Math.Min(MaxHighlightBytes, maxBytes / 2));
+        var prefix = string.Concat(HighlightsHeading, "\n", kept, "\n", TailHeading, "\n");
+        var tailBudget = maxBytes - Encoding.UTF8.GetByteCount(prefix);
+        if (string.IsNullOrWhiteSpace(kept) || tailBudget < 512)
+        {
+            return SanitizeJobLog(tail, streamWasTruncated, maxBytes, redactor);
+        }
+
+        var (tailText, _) = SanitizeJobLog(tail, streamWasTruncated, tailBudget, redactor);
+        return (prefix + tailText, true);
+    }
+
+    /// <summary>Conserva los primeros <paramref name="maxBytes"/> bytes UTF-8 sin partir caracteres ni líneas.</summary>
+    public static (string Text, bool Truncated) KeepUtf8Head(string text, int maxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
+
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length <= maxBytes)
+        {
+            return (text, false);
+        }
+
+        var end = maxBytes;
+        while (end > 0 && (bytes[end] & 0xC0) == 0x80)
+        {
+            end--;
+        }
+
+        var sliced = Encoding.UTF8.GetString(bytes, 0, end);
+        var newline = sliced.LastIndexOf('\n');
+        if (newline > 0)
+        {
+            sliced = sliced[..newline];
+        }
+
+        return (sliced, true);
+    }
+
     public static (string Text, bool Truncated) SanitizeJobLog(
         string rawText,
         bool streamWasTruncated,
@@ -29,10 +103,17 @@ internal static partial class CiLogSanitizer
         ArgumentNullException.ThrowIfNull(redactor);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
 
-        var text = rawText;
-        var truncated = streamWasTruncated;
+        var redacted = CleanAndRedact(rawText, streamWasTruncated, redactor);
+        var (bounded, tailTruncated) = KeepUtf8Tail(redacted, maxBytes);
+        return (bounded, streamWasTruncated || tailTruncated);
+    }
 
-        if (streamWasTruncated && text.Length > 0)
+    /// <summary>Limpia (ANSI, marcas de tiempo, control) y redacta secretos; sin ningún corte en bytes.</summary>
+    private static string CleanAndRedact(string rawText, bool dropPartialFirstLine, ISecretRedactor redactor)
+    {
+        var text = rawText;
+
+        if (dropPartialFirstLine && text.Length > 0)
         {
             var searchLen = Math.Min(text.Length, PartialFirstLineSearchLimit);
             var firstNewline = text.IndexOf('\n', 0, searchLen);
@@ -76,9 +157,7 @@ internal static partial class CiLogSanitizer
         }
 
         // Redactar secretos ANTES de cualquier recorte adicional en bytes.
-        var redacted = redactor.Redact(sb.ToString()).TrimEnd();
-        var (bounded, tailTruncated) = KeepUtf8Tail(redacted, maxBytes);
-        return (bounded, truncated || tailTruncated);
+        return redactor.Redact(sb.ToString()).TrimEnd();
     }
 
     /// <summary>Conserva los últimos <paramref name="maxBytes"/> bytes UTF-8 de <paramref name="text"/> sin partir caracteres.</summary>

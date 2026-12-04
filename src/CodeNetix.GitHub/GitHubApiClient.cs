@@ -25,7 +25,7 @@ internal sealed record GitHubResponse(
     TimeSpan? RetryAfter = null);
 
 /// <summary>Registro descargado (historia 9.4): <see cref="Text"/> es la cola del registro, solo en 2xx.</summary>
-internal sealed record GitHubLogResponse(HttpStatusCode Status, string? Text, bool Truncated, bool RateLimited, TimeSpan? RetryAfter);
+internal sealed record GitHubLogResponse(HttpStatusCode Status, string? Text, bool Truncated, bool RateLimited, TimeSpan? RetryAfter, string? Highlights = null);
 
 /// <summary>
 /// Cliente HTTP mínimo de la API REST de GitHub. Envía <c>Authorization: Bearer</c>,
@@ -297,8 +297,9 @@ internal sealed class GitHubApiClient : IDisposable
                 }
 
                 await using var stream = await response.Content.ReadAsStreamAsync(total.Token).ConfigureAwait(false);
-                var (text, truncated) = await ReadTailAsync(stream, maxBytes, total.Token).ConfigureAwait(false);
-                return new GitHubLogResponse(response.StatusCode, text, truncated, false, null);
+                var highlights = new CiLogHighlightCollector(MaxHighlightBytesRead);
+                var (text, truncated) = await ReadTailAsync(stream, maxBytes, total.Token, highlights).ConfigureAwait(false);
+                return new GitHubLogResponse(response.StatusCode, text, truncated, false, null, highlights.Text);
             }
             finally
             {
@@ -315,8 +316,18 @@ internal sealed class GitHubApiClient : IDisposable
         }
     }
 
-    /// <summary>Lee <paramref name="stream"/> conservando sus últimos <paramref name="maxBytes"/> bytes (UTF-8, sin un carácter partido al principio).</summary>
-    internal static async Task<(string Text, bool Truncated)> ReadTailAsync(Stream stream, int maxBytes, CancellationToken cancellationToken)
+    /// <summary>Tope (sin limpiar) de las líneas de fallo que se recogen de todo el registro; luego se recortan a 12 KiB ya limpias.</summary>
+    internal const int MaxHighlightBytesRead = 20 * 1024;
+
+    /// <summary>
+    /// Lee <paramref name="stream"/> conservando sus últimos <paramref name="maxBytes"/> bytes (UTF-8, sin un carácter partido al
+    /// principio) y, si se indica, recoge las líneas de fallo de todo lo leído con <paramref name="highlights"/>.
+    /// </summary>
+    internal static async Task<(string Text, bool Truncated)> ReadTailAsync(
+        Stream stream,
+        int maxBytes,
+        CancellationToken cancellationToken,
+        CiLogHighlightCollector? highlights = null)
     {
         var ring = new byte[maxBytes];
         var buffer = new byte[81920];
@@ -327,6 +338,7 @@ internal sealed class GitHubApiClient : IDisposable
         while (total < MaxLogBytesRead && (read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
         {
             total += read;
+            highlights?.Add(buffer.AsSpan(0, read));
             var offset = 0;
             if (read >= maxBytes)
             {
@@ -352,6 +364,7 @@ internal sealed class GitHubApiClient : IDisposable
             }
         }
 
+        highlights?.Complete();
         var tail = new byte[count];
         for (var i = 0; i < count; i++)
         {

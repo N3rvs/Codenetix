@@ -148,8 +148,11 @@ public sealed record WorkflowJobInfo(long Id, string Name, string? Conclusion, s
 
 public sealed record WorkflowJobList(WorkflowRunQueryStatus Status, IReadOnlyList<WorkflowJobInfo> Jobs, GitHubQueryFailure? Failure);
 
-/// <summary>Cola del registro de un trabajo: texto crudo (no confiable) y si se ha recortado por el principio.</summary>
-public sealed record WorkflowJobLog(WorkflowRunQueryStatus Status, string? Text, bool Truncated, GitHubQueryFailure? Failure);
+/// <summary>
+/// Cola del registro de un trabajo: texto crudo (no confiable) y si se ha recortado por el principio. <paramref name="Highlights"/>:
+/// líneas de fallo (con contexto) halladas en todo el registro, también crudas; solo se rellena si el registro se ha recortado.
+/// </summary>
+public sealed record WorkflowJobLog(WorkflowRunQueryStatus Status, string? Text, bool Truncated, GitHubQueryFailure? Failure, string? Highlights = null);
 
 /// <summary>
 /// Lectura de GitHub Actions (historia 9.4). <b>Solo lectura</b>: nunca relanza, cancela ni aprueba ejecuciones. Nunca

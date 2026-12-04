@@ -147,9 +147,10 @@ internal sealed partial class CiFailureContextProvider(
                     continue;
                 }
 
-                var (cleanText, jobTruncated) = CiLogSanitizer.SanitizeJobLog(
+                var (cleanText, jobTruncated) = CiLogSanitizer.BuildJobExcerpt(
                     logResult.Text,
                     logResult.Truncated,
+                    logResult.Highlights,
                     jobBudget,
                     redactor);
                 if (string.IsNullOrWhiteSpace(cleanText))
