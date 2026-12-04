@@ -65,6 +65,10 @@ jobs:
         run: docker build -f docker/sandbox.Dockerfile -t codenetix-sandbox:latest .
 
       - name: Run host unit and Docker integration tests
+        # Las pruebas de perfiles Node, Python y Java descargan paquetes reales a través del proxy del Sandbox
+        # (historias 9.2 y 9.3); sin esta variable se omiten y --fail-skips las cuenta como fallo.
+        env:
+          CODENETIX_TEST_NETWORK: '1'
         run: dotnet test --project tests/CodeNetix.Host.Tests/CodeNetix.Host.Tests.csproj -c Release --no-build -- --filter-not-trait Category=SecurityFire --fail-skips on
 
       - name: Run security fire test (Story 2.5)
