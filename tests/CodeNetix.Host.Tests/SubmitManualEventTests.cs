@@ -457,7 +457,7 @@ public sealed class SubmitManualEventTests : IDisposable
         Assert.Equal(eventId, Guid.Parse(row.Id));
         await using var check = new SqliteConnection($"Data Source={DatabasePath}");
         await check.OpenAsync(Ct);
-        Assert.Equal(4L, await ScalarAsync(check, "SELECT COUNT(*) FROM __ef_migrations_ing;")); // InitialIngestion + AddEventDispatch
+        Assert.Equal(2L, await ScalarAsync(check, "SELECT COUNT(*) FROM __ef_migrations_ing;")); // InitialIngestion + AddEventDispatch
         Assert.Equal(7L, await ScalarAsync(check, "SELECT COUNT(*) FROM __ef_migrations_run;")); // InitialPipeline + AddRepositoryConfig + AddRunSpecs + AddCodingAttempts + AddTestReports + AddReviewStagesAndVerdicts + AddRunBudget
     }
 
