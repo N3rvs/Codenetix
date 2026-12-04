@@ -1868,3 +1868,81 @@ a.btn {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Borrar y limpiar el historial (historia 10.2) */
+.run-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.run-row .delete-item {
+  align-self: flex-end;
+  padding-right: 0.4rem;
+}
+
+.history-cleanup-row {
+  padding: 0.4rem 0.75rem 0;
+}
+
+.cleanup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.cleanup-panel {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.cleanup-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.cleanup-note {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.cleanup-options,
+.cleanup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.delete-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.delete-item-confirm {
+  font-size: 0.78rem;
+}
+
+.delete-item-question {
+  color: var(--text-muted);
+  flex-basis: 100%;
+}
+
+.delete-item-error {
+  color: var(--danger);
+  font-size: 0.76rem;
+}
+
+.btn-delete {
+  color: var(--text-muted);
+}

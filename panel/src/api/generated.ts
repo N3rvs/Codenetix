@@ -54,6 +54,11 @@ export interface CiWatchOverviewResponse {
   permissionWarning: null | CiPermissionWarningResponse
 }
 
+export interface CleanupResponse {
+  count: number
+  dryRun: boolean
+}
+
 export interface CommitCheck {
   name: string
   state: CommitChecksState

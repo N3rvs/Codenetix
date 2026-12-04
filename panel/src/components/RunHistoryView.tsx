@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   cancelRun,
+  deleteHistoryItem,
   fetchIgnoredEvents,
   fetchRunDetail,
   isRunCancellable,
@@ -15,6 +16,7 @@ import type {
   RunSummary,
   VerdictDecision,
 } from '../api/generated'
+import { CleanupButton, DeleteItemButton, RUNS_NOUN } from './HistoryCleanup'
 import { IgnoredEventsList } from './IgnoredEventsList'
 import { PullRequestChecks } from './PullRequestChecks'
 import { STATE_LABELS } from '../graph/buildPipelineGraph'
@@ -57,6 +59,11 @@ function statePillClass(state: RunState): string {
   if (state === 'Failed') return 'pill pill-error'
   if (state === 'Cancelled') return 'pill pill-reconnecting'
   return 'pill'
+}
+
+/** Solo se pueden borrar las Ejecuciones terminadas. */
+function isRunFinished(state: RunState): boolean {
+  return state === 'PullRequestCreated' || state === 'Failed' || state === 'Cancelled'
 }
 
 function decisionPillClass(decision: VerdictDecision): string {
@@ -583,6 +590,22 @@ export function RunHistoryView({
     [token, onRefreshRuns, onLogout],
   )
 
+  const handleDeleteRun = useCallback(
+    async (runId: string) => {
+      try {
+        await deleteHistoryItem(token, 'runs', runId)
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onLogout(err.message)
+          return
+        }
+        throw err
+      }
+      onRefreshRuns()
+    },
+    [token, onRefreshRuns, onLogout],
+  )
+
   const filteredRuns = useMemo(
     () => filterHistoryRuns(runs, stateFilter, query),
     [runs, stateFilter, query],
@@ -692,6 +715,10 @@ export function RunHistoryView({
           </div>
         </div>
 
+        <div className="history-cleanup-row">
+          <CleanupButton token={token} noun={RUNS_NOUN} onCleaned={onRefreshRuns} onLogout={onLogout} />
+        </div>
+
         {runsError ? (
           <div className="error-banner" style={{ margin: '0.5rem 0.75rem 0' }} role="alert">
             {runsError}
@@ -713,47 +740,64 @@ export function RunHistoryView({
             filteredRuns.map((run) => {
               const origin = getRunOrigin(run.objectKey)
               return (
-                <button
-                  key={run.runId}
-                  type="button"
-                  aria-current={run.runId === selectedHistoryRunId ? 'true' : undefined}
-                  className={`run-item${run.runId === selectedHistoryRunId ? ' selected' : ''}`}
-                  onClick={() => setSelectedHistoryRunId(run.runId)}
-                >
-                  <div className="run-item-top">
-                    <span className="run-short-id">
-                      #{run.shortId}
-                      {origin ? (
-                        <>
-                          {' '}
-                          <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
-                            {RUN_ORIGIN_LABELS[origin]}
-                          </span>
-                        </>
-                      ) : null}
-                    </span>
-                    <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
-                  </div>
-                  <div className="run-object-key" title={run.objectKey}>
-                    {run.objectKey}
-                  </div>
-                  {run.failureReason ? (
-                    <div className="run-failure-tag">{run.failureReason}</div>
-                  ) : null}
-                  <div className="run-meta history-item-footer">
-                    <span>{formatDuration(run.createdAt, run.updatedAt)}</span>
-                    {run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels) ? (
-                      <span>{formatCostDisplay(run.cost)}</span>
+                <div key={run.runId} className="run-row">
+                  <button
+                    type="button"
+                    aria-current={run.runId === selectedHistoryRunId ? 'true' : undefined}
+                    className={`run-item${run.runId === selectedHistoryRunId ? ' selected' : ''}`}
+                    onClick={() => setSelectedHistoryRunId(run.runId)}
+                  >
+                    <div className="run-item-top">
+                      <span className="run-short-id">
+                        #{run.shortId}
+                        {origin ? (
+                          <>
+                            {' '}
+                            <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
+                              {RUN_ORIGIN_LABELS[origin]}
+                            </span>
+                          </>
+                        ) : null}
+                      </span>
+                      <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
+                    </div>
+                    <div className="run-object-key" title={run.objectKey}>
+                      {run.objectKey}
+                    </div>
+                    {run.failureReason ? (
+                      <div className="run-failure-tag">{run.failureReason}</div>
                     ) : null}
-                    <span>{formatDateTime(run.createdAt)}</span>
-                  </div>
-                </button>
+                    <div className="run-meta history-item-footer">
+                      <span>{formatDuration(run.createdAt, run.updatedAt)}</span>
+                      {run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels) ? (
+                        <span>{formatCostDisplay(run.cost)}</span>
+                      ) : null}
+                      <span>{formatDateTime(run.createdAt)}</span>
+                    </div>
+                  </button>
+                  <DeleteItemButton
+                    what={`la Ejecución #${run.shortId}`}
+                    disabledReason={
+                      isRunFinished(run.state)
+                        ? undefined
+                        : 'Sigue en marcha. Cancélala y, cuando termine, podrás borrarla.'
+                    }
+                    onDelete={() => handleDeleteRun(run.runId)}
+                  />
+                </div>
               )
             })
           )}
         </div>
 
-        <IgnoredEventsList events={ignoredEvents} loading={ignoredLoading} error={ignoredError} />
+        <IgnoredEventsList
+          events={ignoredEvents}
+          loading={ignoredLoading}
+          error={ignoredError}
+          token={token}
+          onChanged={() => setIgnoredReloadTick((n) => n + 1)}
+          onLogout={onLogout}
+        />
       </aside>
 
       <main className="workspace history-detail-pane">

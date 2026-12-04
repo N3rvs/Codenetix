@@ -1,5 +1,6 @@
 import type {
   CancelRunResponse,
+  CleanupResponse,
   CiWatchOverviewResponse,
   CreateGitHubAppManifestRequest,
   EventResponse,
@@ -747,4 +748,69 @@ export function mergeRunEvents(existing: readonly RunEvent[], incoming: readonly
   }
 
   return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq)
+}
+
+// --- Borrar y limpiar el historial (historia 10.2) -----------------------------------------------------------------
+// Solo borra datos de CodeNetix: nunca cierra PRs ni borra ramas en GitHub.
+
+/** Qué limpiar: lo terminado con más de 7 o 30 días, o todo lo terminado. */
+export type CleanupScope = 7 | 30 | 'all'
+
+/** Qué historial se limpia; fija la ruta de la API. */
+export type HistoryKind = 'runs' | 'ignoredEvents' | 'ciFailures'
+
+const HISTORY_ROUTES: Record<HistoryKind, string> = {
+  runs: '/api/runs',
+  ignoredEvents: '/api/events/ignored',
+  ciFailures: '/api/ci/failures',
+}
+
+async function sendDelete(token: string, url: string, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(url, {
+    method: 'DELETE',
+    signal,
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (response.status === 401) {
+    throw new UnauthorizedError()
+  }
+
+  if (!response.ok) {
+    throw new ApiHttpError(response.status, await readProblemDetail(response))
+  }
+
+  return response
+}
+
+/** Borra un elemento del historial (`DELETE /api/runs/{id}`, `/api/events/ignored/{id}` o `/api/ci/failures/{id}`). */
+export async function deleteHistoryItem(
+  token: string,
+  kind: HistoryKind,
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await sendDelete(token, `${HISTORY_ROUTES[kind]}/${encodeURIComponent(id)}`, signal)
+}
+
+/**
+ * Limpieza masiva. Con `dryRun` no borra nada y devuelve cuántos se borrarían (para pedir confirmación);
+ * sin él, devuelve cuántos ha borrado.
+ */
+export async function cleanHistory(
+  token: string,
+  kind: HistoryKind,
+  scope: CleanupScope,
+  dryRun: boolean,
+  signal?: AbortSignal,
+): Promise<number> {
+  const params: string[] = []
+  if (scope !== 'all') params.push(`olderThanDays=${scope}`)
+  if (dryRun) params.push('dryRun=true')
+  const query = params.length > 0 ? `?${params.join('&')}` : ''
+  const response = await sendDelete(token, `${HISTORY_ROUTES[kind]}${query}`, signal)
+  return ((await response.json()) as CleanupResponse).count
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  deleteHistoryItem,
   fetchCiWatchOverview,
   isSafeHttpUrl,
   UnauthorizedError,
@@ -13,6 +14,7 @@ import type {
   CiWatchOverviewResponse,
 } from '../api/generated'
 import { formatDateTime } from '../history/runMetrics'
+import { CI_FAILURES_NOUN, CleanupButton, DeleteItemButton } from './HistoryCleanup'
 import { executeToggleCiWatch } from './RepoIssuePicker'
 
 export const CI_APP_PERMISSION_ADVICE =
@@ -178,6 +180,22 @@ export function CiWatchView({
     [token, stoppingRepo, onLogout],
   )
 
+  const handleDeleteFailure = useCallback(
+    async (failureId: string) => {
+      try {
+        await deleteHistoryItem(token, 'ciFailures', failureId)
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onLogout(err.message)
+          return
+        }
+        throw err
+      }
+      setManualTick((n) => n + 1)
+    },
+    [token, onLogout],
+  )
+
   const watchedRepositories = overview?.watchedRepositories ?? []
   const failures = overview?.failures ?? []
   const hasMissingRepoPermission = watchedRepositories.some(
@@ -267,6 +285,14 @@ export function CiWatchView({
               <section className="history-section" aria-labelledby="ci-failures-heading">
                 <div className="history-section-head">
                   <h2 id="ci-failures-heading">Fallos detectados ({failures.length})</h2>
+                  {failures.length > 0 ? (
+                    <CleanupButton
+                      token={token}
+                      noun={CI_FAILURES_NOUN}
+                      onCleaned={() => setManualTick((n) => n + 1)}
+                      onLogout={onLogout}
+                    />
+                  ) : null}
                 </div>
                 {failures.length === 0 ? (
                   <p className="history-empty-note">
@@ -281,6 +307,7 @@ export function CiWatchView({
                         key={failure.id}
                         failure={failure}
                         onOpenRun={onOpenRun}
+                        onDelete={handleDeleteFailure}
                       />
                     ))}
                   </ul>
@@ -375,9 +402,12 @@ function WatchedRepoRow({
 export function CiFailureCard({
   failure,
   onOpenRun,
+  onDelete,
 }: {
   failure: CiFailureInfo
   onOpenRun: (runId: string) => void
+  /** Si se pasa, aparece el botón de borrar este fallo del registro. */
+  onDelete?: (failureId: string) => Promise<void>
 }) {
   return (
     <li className="ci-failure-card">
@@ -426,6 +456,9 @@ export function CiFailureCard({
           >
             Ver ejecución en el Panel
           </button>
+        ) : null}
+        {onDelete ? (
+          <DeleteItemButton what="este fallo del registro" onDelete={() => onDelete(failure.id)} />
         ) : null}
       </div>
     </li>

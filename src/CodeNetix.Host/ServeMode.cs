@@ -2,6 +2,7 @@ using CodeNetix.Contracts;
 using CodeNetix.Host.Access;
 using CodeNetix.Host.Configuration;
 using CodeNetix.Host.Features.CancelRun;
+using CodeNetix.Host.Features.CleanHistory;
 using CodeNetix.Host.Features.ConfigureSecrets;
 using CodeNetix.Host.Features.ConnectGitHub;
 using CodeNetix.Host.Features.GetEvent;
@@ -122,6 +123,7 @@ internal static class ServeMode
         app.MapConfigureSecrets();
         app.MapConnectGitHub();
         app.MapWatchCi();
+        app.MapCleanHistory();
         app.MapHub<RunsHub>(RunsHub.Route);
 
         // /api, /hubs y /openapi desconocidos -> 404 (ProblemDetails), nunca index.html.

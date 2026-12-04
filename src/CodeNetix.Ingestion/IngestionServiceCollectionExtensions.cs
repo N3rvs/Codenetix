@@ -1,5 +1,6 @@
 using CodeNetix.Contracts;
 using CodeNetix.Ingestion.Data;
+using CodeNetix.Ingestion.Features.CleanHistory;
 using CodeNetix.Ingestion.Features.DispatchEvents;
 using CodeNetix.Ingestion.Features.PollGitHub;
 using CodeNetix.Ingestion.Features.ReadSentryContext;
@@ -51,6 +52,12 @@ public static class IngestionServiceCollectionExtensions
         services.TryAddSingleton<CiFailureRecorder>();
         services.TryAddSingleton<ICiWatchService, CiWatchService>();
         services.TryAddSingleton<ICiFailureContextProvider, CiFailureContextProvider>();
+
+        // Borrado del historial (historia 10.2): Eventos ignorados, fallos de CI y lo que cuelga de las Ejecuciones borradas.
+        services.TryAddSingleton<IngestionHistory>();
+        services.TryAddSingleton<IIgnoredEventHistory>(sp => sp.GetRequiredService<IngestionHistory>());
+        services.TryAddSingleton<ICiFailureHistory>(sp => sp.GetRequiredService<IngestionHistory>());
+        services.AddSingleton<IRunDataPurger>(sp => sp.GetRequiredService<IngestionHistory>());
 
         services.AddSingleton<AcceptedEventSource>();
         services.AddSingleton<IAcceptedEventSource>(sp => sp.GetRequiredService<AcceptedEventSource>());
