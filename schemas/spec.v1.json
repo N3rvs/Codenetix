@@ -36,6 +36,11 @@
         "maxLength": 2000
       }
     },
+    "summary": {
+      "description": "Optional. One sentence (at most 100 characters), in the language of the repository, saying what the change does. It becomes the title of the pull request.",
+      "type": ["string", "null"],
+      "maxLength": 100
+    },
     "affectedFiles": {
       "description": "Files the change is expected to touch (0 to 50), as paths relative to the repository root, using '/' and without '..'.",
       "type": "array",

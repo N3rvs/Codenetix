@@ -590,6 +590,7 @@ export interface Spec {
   proposedChange: string
   acceptanceCriteria: string[]
   affectedFiles: string[]
+  summary?: string | null
 }
 
 export interface SubmitManualEventRequest {

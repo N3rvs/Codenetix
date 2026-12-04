@@ -652,7 +652,7 @@ public sealed class BudgetLedgerTests : IDisposable
         Assert.Equal(RunState.PullRequestCreated, finalDetail!.State);
 
         var prRequest = Assert.Single(capturedPrs);
-        Assert.Contains("## Coste", prRequest.Body, StringComparison.Ordinal);
+        Assert.Contains("<summary>Coste</summary>", prRequest.Body, StringComparison.Ordinal);
         if (mixUnpricedModel)
         {
             Assert.Contains("no estimable", prRequest.Body, StringComparison.Ordinal);

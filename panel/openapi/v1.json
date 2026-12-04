@@ -3659,6 +3659,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "summary": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

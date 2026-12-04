@@ -275,6 +275,86 @@ public sealed class PullRequestTests : IDisposable
         Assert.DoesNotContain(Secret, withoutCost, StringComparison.Ordinal);
     }
 
+    // --- 2b. Historia 10.1: PRs cortas y fáciles de leer ---
+
+    [Fact]
+    public void Title_uses_summary_with_type_prefix_and_falls_back_to_72_chars_with_ellipsis()
+    {
+        var redactor = new FixedSecretRedactor("zzz-no-secret");
+        var longProblem = "El paso 'Run host unit and Docker integration tests' del workflow de CI falla en main con cuatro pruebas rotas de las mil seiscientas.";
+
+        Assert.Equal("fix(#7): Corrige el login con correos vacíos", PullRequestBodyBuilder.BuildTitle(7, longProblem, redactor, summary: "Corrige el login con correos vacíos"));
+
+        var ci = new CiFailureInfo(Guid.CreateVersion7(), "o/r", 1, "CI", 12, 12, "main", "abc123456789", "push", "failure", "https://github.com/o/r/actions/runs/12", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, CiFailureOutcome.RunLaunched, null, null, null);
+        Assert.Equal("fix(ci): Arregla las pruebas de red del CI", PullRequestBodyBuilder.BuildCiTitle(ci, longProblem, redactor, summary: "Arregla las pruebas de red del CI"));
+
+        var fallback = PullRequestBodyBuilder.BuildTitle(7, longProblem, redactor);
+        Assert.Equal(72, fallback.Length);
+        Assert.StartsWith("fix(#7): El paso", fallback, StringComparison.Ordinal);
+        Assert.EndsWith("…", fallback, StringComparison.Ordinal);
+
+        var ciFallback = PullRequestBodyBuilder.BuildCiTitle(ci, longProblem, redactor);
+        Assert.Equal(72, ciFallback.Length);
+        Assert.StartsWith("fix(ci):", ciFallback, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Body_starts_with_short_summary_then_medium_findings_and_keeps_low_findings_inside_details()
+    {
+        var spec = new Spec(
+            Problem: "Falla el login con correos vacíos. Además hay un segundo detalle que no cabe arriba.",
+            ProbableCause: "Falta comprobación de nulidad.",
+            ProposedChange: "Validar el parámetro. Devolver 400 si falta. Y una tercera frase que no debe salir arriba.",
+            AcceptanceCriteria: ["Devuelve 400 si el parámetro es nulo"],
+            AffectedFiles: ["src/Auth.cs"],
+            Summary: "Corrige el login");
+        RunVerdict V(ReviewerKind kind, params ReviewFinding[] findings) => new(
+            Guid.CreateVersion7(), 1, kind, VerdictDecision.Approved, "Todo bien.", [.. findings], "claude-sonnet-5-5", 1, DateTimeOffset.UtcNow);
+        var verdicts = new[]
+        {
+            V(ReviewerKind.Security, new ReviewFinding("high", "src/Auth.cs", 18, "Falta validar el token."), new ReviewFinding("low", "src/Auth.cs", 30, "Nombre poco claro.")),
+            V(ReviewerKind.Quality, new ReviewFinding("info", "src/Util.cs", null, "Buen aislamiento.")),
+            V(ReviewerKind.Tests),
+        };
+        var report = new TestReport(true, 12, 12, 0, 0, ["T.Nuevo"], [], TimeSpan.FromMilliseconds(200)) { FixedTests = ["T.Arreglado"] };
+        var cost = new RunCostSummary(0.35m, true, false, 1000, 500, null);
+
+        var body = PullRequestBodyBuilder.BuildBody(
+            Guid.CreateVersion7(), Guid.CreateVersion7(), "acme", "app", 7, spec, verdicts, report, new FixedSecretRedactor("zzz-no-secret"),
+            cost: cost, elapsed: TimeSpan.FromMinutes(4));
+        var lines = body.ReplaceLineEndings("|").Split('|');
+
+        Assert.Equal("**Qué fallaba:** Falla el login con correos vacíos.", lines[0]);
+        Assert.Equal("**Qué cambia:** Validar el parámetro. Devolver 400 si falta.", lines[1]);
+        Assert.Equal("**Pruebas:** ✅ 12 pasan · nuevas/arregladas: 2", lines[2]);
+        Assert.Equal("**Revisión:** ✅ 3/3 aprobada (seguridad, calidad, tests)", lines[3]);
+        Assert.Equal("**Coste:** 0.35 $ · 4 min", lines[4]);
+        Assert.Equal(string.Empty, lines[5]);
+
+        // Aviso medium o superior fuera de <details>, con archivo:línea; los low/info solo dentro.
+        var firstDetails = body.IndexOf("<details>", StringComparison.Ordinal);
+        Assert.True(firstDetails > 0);
+        var visible = body[..firstDetails];
+        Assert.Contains("`src/Auth.cs:18`", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nombre poco claro", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("Buen aislamiento", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("tercera frase", visible, StringComparison.Ordinal);
+        var rest = body[firstDetails..];
+        Assert.Contains("Nombre poco claro", rest, StringComparison.Ordinal);
+        Assert.Contains("Buen aislamiento", rest, StringComparison.Ordinal);
+        Assert.Contains("tercera frase", rest, StringComparison.Ordinal);
+        Assert.Contains("<summary>Spec completa</summary>", rest, StringComparison.Ordinal);
+        Assert.Contains("<summary>Informe de tests</summary>", rest, StringComparison.Ordinal);
+        Assert.Equal(CountOf(body, "<details>"), CountOf(body, "</details>"));
+
+        // Sin coste ni duración, la línea se omite.
+        var noCost = PullRequestBodyBuilder.BuildBody(
+            Guid.CreateVersion7(), Guid.CreateVersion7(), "acme", "app", 7, spec, verdicts, report, new FixedSecretRedactor("zzz-no-secret"));
+        Assert.DoesNotContain("**Coste:**", noCost, StringComparison.Ordinal);
+    }
+
+    private static int CountOf(string text, string needle) => text.Split(needle).Length - 1;
+
     // --- 3 & 4. Guardián Git (GitSafetyGuard): push a rama por defecto / sin prefijo y merge prohibido ---
 
     [Theory]

@@ -98,3 +98,5 @@ development_status:
   9-2-cualquier-proyecto-perfiles-de-prueba: done
   9-3-python-y-java-en-el-sandbox: done
   9-4-vigilar-ci-y-despliegues: done
+  epic-10: in-progress
+  10-1-prs-cortas-y-faciles-de-leer: done
