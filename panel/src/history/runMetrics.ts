@@ -126,6 +126,15 @@ export function formatDateTime(iso: string): string {
   return date.toLocaleString('es-ES')
 }
 
+/** Fecha corta para listas: «4 dic, 10:23». */
+export function formatShortDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) {
+    return '—'
+  }
+  return date.toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
 /**
  * Agrega tokens consumidos desde los eventos TokensConsumed de una Ejecución,
  * incluyendo desglose por rol/proveedor/modelo.

@@ -9,6 +9,7 @@ import {
   type FormDocument,
 } from '../api/client'
 import type { GitHubConnectionResponse, GitHubInstallationResponse } from '../api/generated'
+import { Loading } from './StatusBadge'
 
 export interface StartGitHubConnectParams {
   token: string
@@ -167,7 +168,7 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
         ) : null}
       </div>
 
-      {connection === null && !loadError ? <p className="secret-help">Comprobando la conexión con GitHub…</p> : null}
+      {connection === null && !loadError ? <Loading label="Comprobando la conexión con GitHub…" inline /> : null}
       {loadError ? (
         <div className="error-banner" role="alert">
           {loadError}

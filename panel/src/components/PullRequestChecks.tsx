@@ -9,6 +9,7 @@ import {
 } from '../api/client'
 import type { CommitChecksState, RunChecksResponse } from '../api/generated'
 import { CI_APP_PERMISSION_ADVICE } from './CiWatchView'
+import { Loading, StatusBadge, type Tone } from './StatusBadge'
 
 export const COMMIT_CHECKS_STATE_LABELS: Record<CommitChecksState, string> = {
   Pending: 'Pendiente',
@@ -18,17 +19,18 @@ export const COMMIT_CHECKS_STATE_LABELS: Record<CommitChecksState, string> = {
   Unavailable: 'Comprobaciones sin respuesta',
 }
 
-function checksStatePillClass(state: CommitChecksState): string {
+function checksTone(state: CommitChecksState): Tone {
   switch (state) {
     case 'Success':
-      return 'pill pill-live'
+      return 'success'
     case 'Failure':
-      return 'pill pill-error'
+      return 'danger'
     case 'Pending':
+      return 'info'
     case 'Unavailable':
-      return 'pill pill-reconnecting'
+      return 'warning'
     case 'None':
-      return 'pill'
+      return 'neutral'
   }
 }
 
@@ -219,13 +221,11 @@ export function PullRequestChecks({
     <div className="pr-checks-box" aria-live="polite">
       <div className="pr-checks-head">
         <div className="pr-checks-title-group">
-          <span className="pr-checks-label">Checks de la PR:</span>
+          <span className="pr-checks-label">Comprobaciones</span>
           {checks ? (
-            <span className={checksStatePillClass(checks.state)}>
-              {COMMIT_CHECKS_STATE_LABELS[checks.state]}
-            </span>
+            <StatusBadge tone={checksTone(checks.state)} label={COMMIT_CHECKS_STATE_LABELS[checks.state]} />
           ) : loading ? (
-            <span className="pill">Comprobando…</span>
+            <Loading label="Comprobando…" inline />
           ) : null}
           {checks && checks.total > 0 ? (
             <span className="pr-checks-counts">
@@ -274,9 +274,7 @@ export function PullRequestChecks({
         <ul className="pr-checks-list">
           {checks.checks.map((item, idx) => (
             <li key={`${item.name}-${idx}`} className="pr-checks-item">
-              <span className={checksStatePillClass(item.state)}>
-                {COMMIT_CHECKS_STATE_LABELS[item.state]}
-              </span>
+              <StatusBadge tone={checksTone(item.state)} label={COMMIT_CHECKS_STATE_LABELS[item.state]} />
               {item.url && isSafeHttpUrl(item.url) ? (
                 <a href={item.url} target="_blank" rel="noopener noreferrer">
                   {item.name}

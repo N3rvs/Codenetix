@@ -14,6 +14,7 @@ import type {
   UpdateSecretsRequest,
 } from '../api/generated'
 import { GitHubConnection } from './GitHubConnection'
+import { Loading } from './StatusBadge'
 
 /** Enlaces de ayuda (se abren en otra pestaña, sin `opener`). */
 export const SECRET_HELP_LINKS = {
@@ -324,7 +325,7 @@ export function SecretsSettings({
   const reasons = settings?.reasons ?? []
   const form = (
     <form className="modal-form secrets-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
-      {settings === null && !loadError ? <p className="modal-description">Cargando la configuración…</p> : null}
+      {settings === null && !loadError ? <Loading label="Cargando la configuración…" inline /> : null}
       {loadError ? (
         <div className="error-banner" role="alert">
           {loadError}

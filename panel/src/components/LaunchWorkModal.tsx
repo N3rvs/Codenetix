@@ -317,7 +317,7 @@ export function LaunchWorkModal({
         {tab === 'repos' ? (
           <div className="modal-form">
             <p className="modal-description">
-              Elige un repo para ver sus issues abiertas o activa «Vigilar CI» para vigilar su rama principal.
+              Elige un repo y una issue, o activa «Vigilar CI» para vigilar su rama principal.
             </p>
             <RepoIssuePicker
               token={token}
@@ -348,7 +348,7 @@ export function LaunchWorkModal({
         {tab === 'link' ? (
         <>
         <p className="modal-description">
-          Pega la URL de una issue de GitHub para registrar el Evento y abrir la Ejecución en directo.
+          Pega la URL de una issue de GitHub.
         </p>
 
         <form className="modal-form" onSubmit={(e) => void handleSubmit(e)}>

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cleanHistory, UnauthorizedError, type CleanupScope, type HistoryKind } from '../api/client'
+import { Icon, Loading } from './StatusBadge'
 
 /** Se repite en toda confirmación: borrar historial nunca toca GitHub. */
 export const GITHUB_UNTOUCHED_NOTE =
-  'Solo se borra el historial de CodeNetix. Las PRs, ramas y comentarios que ya están en GitHub no se tocan.'
+  'Solo se borra el historial de CodeNetix. GitHub no se toca: las PRs y ramas siguen ahí.'
 
 export const NOTHING_TO_CLEAN_MESSAGE = 'No hay nada que borrar con ese criterio.'
 
@@ -105,7 +106,7 @@ export function CleanupPanel({
               </button>
             ))}
           </div>
-          {step.kind === 'counting' ? <p className="cleanup-note">Contando…</p> : null}
+          {step.kind === 'counting' ? <Loading label="Contando…" inline /> : null}
           <p className="cleanup-note">{GITHUB_UNTOUCHED_NOTE}</p>
           <div className="cleanup-actions">
             <button type="button" className="btn btn-sm" onClick={onClose}>
@@ -300,13 +301,13 @@ export function DeleteItemButton({
       <span className="delete-item">
         <button
           type="button"
-          className="btn btn-sm btn-delete"
+          className="btn btn-ghost btn-icon btn-delete"
           aria-label={`Borrar ${what}`}
           title={disabledReason ?? `Borrar ${what}`}
           disabled={disabledReason !== undefined}
           onClick={() => setStep('confirm')}
         >
-          Borrar
+          <Icon name="trash" />
         </button>
         {error ? (
           <span className="delete-item-error" role="alert">

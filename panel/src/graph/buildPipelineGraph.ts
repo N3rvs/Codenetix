@@ -42,8 +42,8 @@ export const STATE_LABELS: Record<RunState, string> = {
   Coding: 'Programando',
   Reviewing: 'Revisando',
   Deciding: 'Decidiendo',
-  PullRequestCreated: 'PR abierto',
-  Failed: 'Fallida',
+  PullRequestCreated: 'PR abierta',
+  Failed: 'Falló',
   Cancelled: 'Cancelada',
 }
 

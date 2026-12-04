@@ -12,13 +12,13 @@ import type {
   IgnoredEventSummary,
   RunChecksResponse,
   RunResponse,
-  RunState,
   RunSummary,
   VerdictDecision,
 } from '../api/generated'
 import { CleanupButton, DeleteItemButton, RUNS_NOUN } from './HistoryCleanup'
 import { IgnoredEventsList } from './IgnoredEventsList'
 import { PullRequestChecks } from './PullRequestChecks'
+import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, StatusBadge, type Tone } from './StatusBadge'
 import { STATE_LABELS } from '../graph/buildPipelineGraph'
 import {
   aggregateTokenUsage,
@@ -28,6 +28,7 @@ import {
   formatCostSubtext,
   formatDateTime,
   formatDuration,
+  formatShortDateTime,
   getRunOrigin,
   groupVerdictsByRound,
   HISTORY_FILTER_OPTIONS,
@@ -54,22 +55,10 @@ type DetailState =
   | { kind: 'loaded'; detail: RunResponse }
   | { kind: 'error'; runId: string; message: string }
 
-function statePillClass(state: RunState): string {
-  if (state === 'PullRequestCreated') return 'pill pill-live'
-  if (state === 'Failed') return 'pill pill-error'
-  if (state === 'Cancelled') return 'pill pill-reconnecting'
-  return 'pill'
-}
-
-/** Solo se pueden borrar las Ejecuciones terminadas. */
-function isRunFinished(state: RunState): boolean {
-  return state === 'PullRequestCreated' || state === 'Failed' || state === 'Cancelled'
-}
-
-function decisionPillClass(decision: VerdictDecision): string {
-  if (decision === 'approved') return 'pill pill-live'
-  if (decision === 'rejected') return 'pill pill-error'
-  return 'pill pill-reconnecting'
+function decisionTone(decision: VerdictDecision): Tone {
+  if (decision === 'approved') return 'success'
+  if (decision === 'rejected') return 'danger'
+  return 'warning'
 }
 
 function formatNumber(value: number): string {
@@ -112,21 +101,27 @@ export function RunHistoryDetail({
       ? 'No se puede cancelar mientras la Ejecución está en Deciding (publicando el PR).'
       : `No se puede cancelar una Ejecución en estado ${STATE_LABELS[detail.state]}.`
 
+  // Resumen de una línea de cada bloque plegado: se entiende sin abrirlo.
+  const lastRound = verdictRounds[verdictRounds.length - 1]
+  const approvedCount = lastRound ? lastRound.verdicts.filter((v) => v.decision === 'approved').length : 0
+  const allApproved = lastRound !== undefined && approvedCount === lastRound.verdicts.length
+  const report = detail.testReport
+  const testsOk = report ? report.buildSucceeded && report.failedTests === 0 : false
+
   return (
     <div className="history-detail-content">
-      {/* 1. Cabecera y métricas */}
       <header className="history-detail-header">
         <div className="history-detail-title-block">
           <div className="history-detail-title-row">
-            <span className={statePillClass(detail.state)}>{STATE_LABELS[detail.state]}</span>
+            <RunStatusBadge state={detail.state} stage={STATE_LABELS[detail.state]} />
+            <h1>
+              Ejecución <code>#{detail.shortId}</code>
+            </h1>
             {origin ? (
               <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
                 {RUN_ORIGIN_LABELS[origin]}
               </span>
             ) : null}
-            <h1>
-              Ejecución <code>#{detail.shortId}</code>
-            </h1>
           </div>
           <div className="history-detail-object-key">{detail.objectKey}</div>
         </div>
@@ -142,7 +137,7 @@ export function RunHistoryDetail({
           </button>
           <button
             type="button"
-            className="btn btn-primary"
+            className={detail.pullRequest ? 'btn' : 'btn btn-primary'}
             onClick={() => onOpenLive(detail.runId)}
           >
             Ver en vivo
@@ -156,22 +151,99 @@ export function RunHistoryDetail({
         </div>
       ) : null}
 
+      {/* Lo que pasó, primero: el fallo o la PR */}
+      {detail.state === 'Failed' || detail.failureReason || detail.failureDetail ? (
+        <section className="history-failure-alert" role="alert">
+          <div className="history-failure-title">
+            Fallo en la Ejecución
+            {detail.failureReason ? (
+              <>
+                : <code>{detail.failureReason}</code>
+              </>
+            ) : null}
+          </div>
+          {detail.failureDetail ? (
+            <p className="history-failure-detail">{detail.failureDetail}</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {detail.pullRequest ? (
+        <section className="history-section history-pr-card">
+          <div className="history-section-head">
+            <h2>Pull Request #{detail.pullRequest.number}</h2>
+            {riskClassification ? (
+              <StatusBadge
+                tone={riskClassification.riskClass === 'Minor' ? 'success' : 'warning'}
+                label={RISK_CLASS_LABELS[riskClassification.riskClass]}
+              />
+            ) : null}
+          </div>
+          <div className="history-pr-title">{detail.pullRequest.title}</div>
+          <div className="history-pr-link-row">
+            {isSafeHttpUrl(detail.pullRequest.url) ? (
+              <a
+                href={detail.pullRequest.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary"
+              >
+                Abrir PR #{detail.pullRequest.number} en GitHub
+                <Icon name="arrow" />
+              </a>
+            ) : (
+              <span className="history-unsafe-url">
+                Enlace omitido por esquema no permitido: <code>{detail.pullRequest.url}</code>
+              </span>
+            )}
+          </div>
+          {token || initialChecks !== undefined ? (
+            <PullRequestChecks
+              key={`${detail.runId}:${detail.pullRequest.commitSha}`}
+              token={token}
+              runId={detail.runId}
+              onLogout={onLogout}
+              initialChecks={initialChecks}
+            />
+          ) : null}
+          <details className="fold">
+            <summary>Detalles técnicos</summary>
+            <div className="history-pr-meta">
+              <span>
+                Rama: <code>{detail.pullRequest.branchName}</code>
+              </span>
+              <span>
+                Commit: <code>{detail.pullRequest.commitSha.slice(0, 8)}</code>
+              </span>
+              {riskClassification ? (
+                <span>Diff: {formatNumber(riskClassification.diffLines)} líneas</span>
+              ) : null}
+            </div>
+            {riskClassification && riskClassification.matchedProtectedPaths.length > 0 ? (
+              <div className="history-protected-paths">
+                <span className="history-sublabel">Rutas protegidas coincidentes:</span>
+                <ul className="history-code-list">
+                  {riskClassification.matchedProtectedPaths.map((path, idx) => (
+                    <li key={`${idx}-${path}`}>
+                      <code>{path}</code>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </details>
+        </section>
+      ) : null}
+
       <section className="history-metrics-grid" aria-label="Resumen de ejecución">
         <div className="history-metric-card">
           <span className="history-metric-label">Duración</span>
           <strong className="history-metric-value">{durationLabel}</strong>
         </div>
         <div className="history-metric-card">
-          <span className="history-metric-label">Inicio</span>
-          <strong className="history-metric-value history-metric-value--sm">
-            {formatDateTime(detail.createdAt)}
-          </strong>
-        </div>
-        <div className="history-metric-card">
-          <span className="history-metric-label">Última actualización</span>
-          <strong className="history-metric-value history-metric-value--sm">
-            {formatDateTime(detail.updatedAt)}
-          </strong>
+          <span className="history-metric-label">Coste estimado</span>
+          <strong className="history-metric-value history-metric-value--sm">{costDisplay}</strong>
+          <span className="history-metric-sub">{costSubtext}</span>
         </div>
         <div className="history-metric-card">
           <span className="history-metric-label">Tokens consumidos</span>
@@ -182,15 +254,16 @@ export function RunHistoryDetail({
           </span>
         </div>
         <div className="history-metric-card">
-          <span className="history-metric-label">Coste estimado</span>
-          <strong className="history-metric-value history-metric-value--sm">{costDisplay}</strong>
-          <span className="history-metric-sub">{costSubtext}</span>
+          <span className="history-metric-label">Inicio</span>
+          <strong className="history-metric-value history-metric-value--sm">
+            {formatDateTime(detail.createdAt)}
+          </strong>
         </div>
       </section>
 
       {tokenUsage.breakdown.length > 0 ? (
-        <section className="history-section">
-          <h2>Desglose de tokens</h2>
+        <details className="fold">
+          <summary>Desglose de tokens</summary>
           <div className="history-token-breakdown">
             {tokenUsage.breakdown.map((entry) => (
               <div
@@ -208,294 +281,247 @@ export function RunHistoryDetail({
               </div>
             ))}
           </div>
-        </section>
+        </details>
       ) : null}
 
-      {/* 2. Alerta destacada de fallo */}
-      {detail.state === 'Failed' || detail.failureReason || detail.failureDetail ? (
-        <section className="history-failure-alert" role="alert">
-          <div className="history-failure-title">
-            Fallo en la Ejecución
-            {detail.failureReason ? (
-              <>
-                : <code>{detail.failureReason}</code>
-              </>
-            ) : null}
-          </div>
-          {detail.failureDetail ? (
-            <p className="history-failure-detail">{detail.failureDetail}</p>
-          ) : null}
-        </section>
-      ) : null}
-
-      {/* 3. Tarjeta de Pull Request */}
-      {detail.pullRequest ? (
-        <section className="history-section history-pr-card">
-          <div className="history-section-head">
-            <h2>Pull Request #{detail.pullRequest.number}</h2>
-            {riskClassification ? (
-              <span
-                className={
-                  riskClassification.riskClass === 'Minor'
-                    ? 'pill pill-live'
-                    : 'pill pill-reconnecting'
-                }
-              >
-                {RISK_CLASS_LABELS[riskClassification.riskClass]}
+      {/* Spec */}
+      <details className="history-section">
+        <summary>
+          <span className="summary-main">
+            <h2>Spec</h2>
+            {detail.spec ? (
+              <span className="summary-note">
+                {detail.spec.affectedFiles.length === 1
+                  ? '1 archivo'
+                  : `${detail.spec.affectedFiles.length} archivos`}
               </span>
             ) : null}
-          </div>
-          <div className="history-pr-title">{detail.pullRequest.title}</div>
-          <div className="history-pr-meta">
-            <span>
-              Rama: <code>{detail.pullRequest.branchName}</code>
-            </span>
-            <span>
-              Commit: <code>{detail.pullRequest.commitSha.slice(0, 8)}</code>
-            </span>
-            {riskClassification ? (
-              <span>Diff: {formatNumber(riskClassification.diffLines)} líneas</span>
+          </span>
+        </summary>
+        <div className="section-body">
+          {detail.spec ? (
+            <div className="history-spec-grid">
+              <div className="history-spec-block">
+                <h3>Problema</h3>
+                <p>{detail.spec.problem}</p>
+              </div>
+              <div className="history-spec-block">
+                <h3>Causa probable</h3>
+                <p>{detail.spec.probableCause}</p>
+              </div>
+              <div className="history-spec-block">
+                <h3>Cambio propuesto</h3>
+                <p>{detail.spec.proposedChange}</p>
+              </div>
+              <div className="history-spec-block">
+                <h3>Criterios de aceptación</h3>
+                {detail.spec.acceptanceCriteria.length > 0 ? (
+                  <ul className="history-bullet-list">
+                    {detail.spec.acceptanceCriteria.map((criterion, idx) => (
+                      <li key={`${idx}-${criterion}`}>{criterion}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="history-empty-note">Sin criterios especificados.</p>
+                )}
+              </div>
+              <div className="history-spec-block">
+                <h3>Archivos afectados</h3>
+                {detail.spec.affectedFiles.length > 0 ? (
+                  <ul className="history-code-list">
+                    {detail.spec.affectedFiles.map((file, idx) => (
+                      <li key={`${idx}-${file}`}>
+                        <code>{file}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="history-empty-note">Sin archivos listados.</p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="history-empty-note">Esta Ejecución no generó una Spec.</p>
+          )}
+        </div>
+      </details>
+
+      {/* Veredictos: abiertos solo si algo no salió aprobado */}
+      <details className="history-section" open={lastRound !== undefined && !allApproved}>
+        <summary>
+          <span className="summary-main">
+            <h2>Veredictos ({detail.verdicts.length})</h2>
+            {lastRound ? (
+              <StatusBadge
+                tone={allApproved ? 'success' : 'warning'}
+                label={`${approvedCount}/${lastRound.verdicts.length} aprobada`}
+              />
             ) : null}
-          </div>
-          <div className="history-pr-link-row">
-            {isSafeHttpUrl(detail.pullRequest.url) ? (
-              <a
-                href={detail.pullRequest.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-primary"
-              >
-                Abrir PR #{detail.pullRequest.number} en GitHub
-              </a>
-            ) : (
-              <span className="history-unsafe-url">
-                Enlace omitido por esquema no permitido: <code>{detail.pullRequest.url}</code>
-              </span>
-            )}
-          </div>
-          {token || initialChecks !== undefined ? (
-            <PullRequestChecks
-              key={`${detail.runId}:${detail.pullRequest.commitSha}`}
-              token={token}
-              runId={detail.runId}
-              onLogout={onLogout}
-              initialChecks={initialChecks}
-            />
-          ) : null}
-          {riskClassification && riskClassification.matchedProtectedPaths.length > 0 ? (
-            <div className="history-protected-paths">
-              <span className="history-sublabel">Rutas protegidas coincidentes:</span>
-              <ul className="history-code-list">
-                {riskClassification.matchedProtectedPaths.map((path, idx) => (
-                  <li key={`${idx}-${path}`}>
-                    <code>{path}</code>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {/* 4. Sección Spec */}
-      <section className="history-section">
-        <h2>Spec</h2>
-        {detail.spec ? (
-          <div className="history-spec-grid">
-            <div className="history-spec-block">
-              <h3>Problema</h3>
-              <p>{detail.spec.problem}</p>
-            </div>
-            <div className="history-spec-block">
-              <h3>Causa probable</h3>
-              <p>{detail.spec.probableCause}</p>
-            </div>
-            <div className="history-spec-block">
-              <h3>Cambio propuesto</h3>
-              <p>{detail.spec.proposedChange}</p>
-            </div>
-            <div className="history-spec-block">
-              <h3>Criterios de aceptación</h3>
-              {detail.spec.acceptanceCriteria.length > 0 ? (
-                <ul className="history-bullet-list">
-                  {detail.spec.acceptanceCriteria.map((criterion, idx) => (
-                    <li key={`${idx}-${criterion}`}>{criterion}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="history-empty-note">Sin criterios especificados.</p>
-              )}
-            </div>
-            <div className="history-spec-block">
-              <h3>Archivos afectados</h3>
-              {detail.spec.affectedFiles.length > 0 ? (
-                <ul className="history-code-list">
-                  {detail.spec.affectedFiles.map((file, idx) => (
-                    <li key={`${idx}-${file}`}>
-                      <code>{file}</code>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="history-empty-note">Sin archivos listados.</p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <p className="history-empty-note">Esta Ejecución no generó una Spec.</p>
-        )}
-      </section>
-
-      {/* 5. Sección Veredictos */}
-      <section className="history-section">
-        <h2>Veredictos ({detail.verdicts.length})</h2>
-        {verdictRounds.length > 0 ? (
-          <div className="history-rounds">
-            {verdictRounds.map((group) => (
-              <div key={group.round} className="history-round-group">
-                <h3 className="history-round-title">Ronda {group.round}</h3>
-                <div className="history-verdicts-list">
-                  {group.verdicts.map((verdict) => (
-                    <article
-                      key={`${verdict.stageId}-${verdict.reviewer}`}
-                      className="history-verdict-card"
-                    >
-                      <div className="history-verdict-head">
-                        <div className="history-verdict-reviewer">
-                          <strong>
-                            {REVIEWER_DISPLAY_LABELS[verdict.reviewer] ?? verdict.reviewer}
-                          </strong>
-                          <span className={decisionPillClass(verdict.decision)}>
-                            {VERDICT_DECISION_LABELS[verdict.decision]}
-                          </span>
+          </span>
+        </summary>
+        <div className="section-body">
+          {verdictRounds.length > 0 ? (
+            <div className="history-rounds">
+              {verdictRounds.map((group) => (
+                <div key={group.round} className="history-round-group">
+                  <h3 className="history-round-title">Ronda {group.round}</h3>
+                  <div className="history-verdicts-list">
+                    {group.verdicts.map((verdict) => (
+                      <article
+                        key={`${verdict.stageId}-${verdict.reviewer}`}
+                        className="history-verdict-card"
+                      >
+                        <div className="history-verdict-head">
+                          <div className="history-verdict-reviewer">
+                            <strong>
+                              {REVIEWER_DISPLAY_LABELS[verdict.reviewer] ?? verdict.reviewer}
+                            </strong>
+                            <StatusBadge
+                              tone={decisionTone(verdict.decision)}
+                              label={VERDICT_DECISION_LABELS[verdict.decision]}
+                            />
+                          </div>
+                          <div className="history-verdict-meta">
+                            <code>{verdict.model}</code> · {verdict.attempts} intento/s
+                          </div>
                         </div>
-                        <div className="history-verdict-meta">
-                          <code>{verdict.model}</code> · {verdict.attempts} intento/s
-                        </div>
-                      </div>
-                      <p className="history-verdict-summary">{verdict.summary}</p>
-                      {verdict.findings.length > 0 ? (
-                        <ul className="history-findings-list">
-                          {verdict.findings.map((finding, idx) => (
-                            <li
-                              key={`${finding.file}-${finding.line ?? 'none'}-${idx}`}
-                              className="history-finding-item"
-                            >
-                              <div className="history-finding-head">
-                                <span className="history-finding-severity">{finding.severity}</span>
-                                <code className="history-finding-location">
-                                  {finding.file}
-                                  {finding.line != null ? `:${finding.line}` : ''}
-                                </code>
-                              </div>
-                              <p className="history-finding-message">{finding.message}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="history-empty-note">Sin hallazgos en esta revisión.</p>
-                      )}
-                    </article>
-                  ))}
+                        <p className="history-verdict-summary">{verdict.summary}</p>
+                        {verdict.findings.length > 0 ? (
+                          <ul className="history-findings-list">
+                            {verdict.findings.map((finding, idx) => (
+                              <li
+                                key={`${finding.file}-${finding.line ?? 'none'}-${idx}`}
+                                className="history-finding-item"
+                              >
+                                <div className="history-finding-head">
+                                  <span className="history-finding-severity">{finding.severity}</span>
+                                  <code className="history-finding-location">
+                                    {finding.file}
+                                    {finding.line != null ? `:${finding.line}` : ''}
+                                  </code>
+                                </div>
+                                <p className="history-finding-message">{finding.message}</p>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="history-empty-note">Sin hallazgos en esta revisión.</p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="history-empty-note">No hay Veredictos registrados para esta Ejecución.</p>
-        )}
-      </section>
-
-      {/* 6. Sección Pruebas */}
-      <section className="history-section">
-        <h2>Pruebas</h2>
-        {detail.testReport ? (
-          <div className="history-tests-box">
-            <div className="history-tests-summary">
-              <span
-                className={detail.testReport.buildSucceeded ? 'pill pill-live' : 'pill pill-error'}
-              >
-                {detail.testReport.buildSucceeded
-                  ? 'Compilación correcta'
-                  : 'Compilación fallida'}
-              </span>
-              <span className="history-test-stat history-test-stat--pass">
-                Pasados: <strong>{detail.testReport.passedTests}</strong>
-              </span>
-              <span className="history-test-stat history-test-stat--fail">
-                Fallados: <strong>{detail.testReport.failedTests}</strong>
-              </span>
-              <span className="history-test-stat">
-                Omitidos: <strong>{detail.testReport.skippedTests}</strong>
-              </span>
-              <span className="history-test-stat">
-                Total: <strong>{detail.testReport.totalTests}</strong>
-              </span>
-              <span className="history-test-stat">
-                Duración: <code>{detail.testReport.duration}</code>
-              </span>
+              ))}
             </div>
+          ) : (
+            <p className="history-empty-note">No hay Veredictos registrados para esta Ejecución.</p>
+          )}
+        </div>
+      </details>
 
-            {detail.testReport.testsCounted === false ? (
-              <p className="history-empty-note">
-                No se pudieron contar las pruebas: el perfil del proyecto no produce informe de
-                resultados y se ha decidido por el código de salida.
-              </p>
+      {/* Pruebas: abiertas solo si algo falló */}
+      <details className="history-section" open={report !== null && report !== undefined && !testsOk}>
+        <summary>
+          <span className="summary-main">
+            <h2>Pruebas</h2>
+            {report ? (
+              <StatusBadge
+                tone={testsOk ? 'success' : 'danger'}
+                label={
+                  !report.buildSucceeded
+                    ? 'No compila'
+                    : report.failedTests > 0
+                      ? `${report.failedTests} fallan`
+                      : `${report.passedTests} pasan`
+                }
+              />
             ) : null}
-
-            {detail.testReport.newTests.length > 0 ? (
-              <div className="history-tests-subblock">
-                <h3>Nuevos tests ({detail.testReport.newTests.length})</h3>
-                <ul className="history-code-list">
-                  {detail.testReport.newTests.map((testName, idx) => (
-                    <li key={`${idx}-${testName}`}>
-                      <code>{testName}</code>
-                    </li>
-                  ))}
-                </ul>
+          </span>
+        </summary>
+        <div className="section-body">
+          {report ? (
+            <div className="history-tests-box">
+              <div className="history-tests-summary">
+                <StatusBadge
+                  tone={report.buildSucceeded ? 'success' : 'danger'}
+                  label={report.buildSucceeded ? 'Compilación correcta' : 'Compilación fallida'}
+                />
+                <span className="history-test-stat history-test-stat--pass">
+                  Pasados: <strong>{report.passedTests}</strong>
+                </span>
+                <span className="history-test-stat history-test-stat--fail">
+                  Fallados: <strong>{report.failedTests}</strong>
+                </span>
+                <span className="history-test-stat">
+                  Omitidos: <strong>{report.skippedTests}</strong>
+                </span>
+                <span className="history-test-stat">
+                  Total: <strong>{report.totalTests}</strong>
+                </span>
+                <span className="history-test-stat">
+                  Duración: <code>{report.duration}</code>
+                </span>
               </div>
-            ) : null}
 
-            {detail.testReport.failedTestCases.length > 0 ? (
-              <div className="history-tests-subblock">
-                <h3>Casos fallados ({detail.testReport.failedTestCases.length})</h3>
-                <ul className="history-failed-tests-list">
-                  {detail.testReport.failedTestCases.map((tc, idx) => (
-                    <li key={`${tc.name}-${idx}`} className="history-failed-test-item">
-                      <div className="history-failed-test-head">
+              {report.testsCounted === false ? (
+                <p className="history-empty-note">
+                  No se pudieron contar las pruebas: el perfil del proyecto no produce informe de
+                  resultados y se ha decidido por el código de salida.
+                </p>
+              ) : null}
+
+              {report.newTests.length > 0 ? (
+                <div className="history-tests-subblock">
+                  <h3>Nuevos tests ({report.newTests.length})</h3>
+                  <ul className="history-code-list">
+                    {report.newTests.map((testName, idx) => (
+                      <li key={`${idx}-${testName}`}>
+                        <code>{testName}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {report.failedTestCases.length > 0 ? (
+                <div className="history-tests-subblock">
+                  <h3>Casos fallados ({report.failedTestCases.length})</h3>
+                  <ul className="history-failed-tests-list">
+                    {report.failedTestCases.map((tc, idx) => (
+                      <li key={`${tc.name}-${idx}`} className="history-failed-test-item">
+                        <div className="history-failed-test-head">
+                          <code>{tc.name}</code>
+                          <StatusBadge tone="danger" label={tc.outcome} />
+                        </div>
+                        {tc.errorMessage ? (
+                          <pre className="history-failed-test-error">{tc.errorMessage}</pre>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {report.preexistingFailures && report.preexistingFailures.length > 0 ? (
+                <div className="history-tests-subblock">
+                  <h3>Fallos previos que no bloquean ({report.preexistingFailures.length})</h3>
+                  <ul className="history-code-list">
+                    {report.preexistingFailures.map((tc, idx) => (
+                      <li key={`${tc.name}-${idx}`}>
                         <code>{tc.name}</code>
-                        <span className="pill pill-error">{tc.outcome}</span>
-                      </div>
-                      {tc.errorMessage ? (
-                        <pre className="history-failed-test-error">{tc.errorMessage}</pre>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            {detail.testReport.preexistingFailures && detail.testReport.preexistingFailures.length > 0 ? (
-              <div className="history-tests-subblock">
-                <h3>
-                  Fallos previos que no bloquean ({detail.testReport.preexistingFailures.length})
-                </h3>
-                <ul className="history-code-list">
-                  {detail.testReport.preexistingFailures.map((tc, idx) => (
-                    <li key={`${tc.name}-${idx}`}>
-                      <code>{tc.name}</code>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <p className="history-empty-note">
-            No hay informe de pruebas registrado para esta Ejecución.
-          </p>
-        )}
-      </section>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="history-empty-note">
+              No hay informe de pruebas registrado para esta Ejecución.
+            </p>
+          )}
+        </div>
+      </details>
     </div>
   )
 }
@@ -674,27 +700,36 @@ export function RunHistoryView({
       <aside className="sidebar history-sidebar">
         <div className="sidebar-header">
           <h2>
-            Historial ({filteredRuns.length}/{runs.length})
+            Historial{' '}
+            <span className="count">
+              {filteredRuns.length === runs.length
+                ? runs.length
+                : `${filteredRuns.length} de ${runs.length}`}
+            </span>
           </h2>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              onRefreshRuns()
-              setDetailReloadTick((n) => n + 1)
-              setIgnoredReloadTick((n) => n + 1)
-            }}
-            disabled={loadingRuns}
-          >
-            {loadingRuns ? 'Actualizando…' : 'Actualizar'}
-          </button>
+          <div className="sidebar-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label="Actualizar el historial"
+              onClick={() => {
+                onRefreshRuns()
+                setDetailReloadTick((n) => n + 1)
+                setIgnoredReloadTick((n) => n + 1)
+              }}
+              disabled={loadingRuns}
+            >
+              <Icon name={loadingRuns ? 'spinner' : 'refresh'} />
+              {loadingRuns ? 'Actualizando…' : 'Actualizar'}
+            </button>
+          </div>
         </div>
 
         <div className="history-controls">
           <input
             type="search"
             className="history-search"
-            placeholder="Buscar por #shortId o repo/issue…"
+            placeholder="Buscar por #id o repo/issue…"
             aria-label="Buscar Ejecuciones por shortId o repositorio"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -715,27 +750,45 @@ export function RunHistoryView({
           </div>
         </div>
 
-        <div className="history-cleanup-row">
-          <CleanupButton token={token} noun={RUNS_NOUN} onCleaned={onRefreshRuns} onLogout={onLogout} />
-        </div>
+        {runs.length > 0 ? (
+          <div className="history-cleanup-row">
+            <CleanupButton token={token} noun={RUNS_NOUN} onCleaned={onRefreshRuns} onLogout={onLogout} />
+          </div>
+        ) : null}
 
         {runsError ? (
-          <div className="error-banner" style={{ margin: '0.5rem 0.75rem 0' }} role="alert">
+          <div className="error-banner" style={{ margin: 'var(--space-2) var(--space-3) 0' }} role="alert">
             {runsError}
           </div>
         ) : null}
 
         <div className="runs-list">
           {runs.length === 0 ? (
-            <p className="run-meta history-list-empty">
-              {loadingRuns
-                ? 'Cargando historial de Ejecuciones…'
-                : 'Todavía no hay Ejecuciones registradas en el historial.'}
-            </p>
+            loadingRuns ? (
+              <Loading label="Cargando historial…" />
+            ) : (
+              <EmptyState
+                title="Aún no hay ejecuciones"
+                hint="Cuando lances un trabajo, quedará registrado aquí."
+              />
+            )
           ) : filteredRuns.length === 0 ? (
-            <p className="run-meta history-list-empty">
-              Ninguna Ejecución coincide con los filtros actuales.
-            </p>
+            <EmptyState
+              title="Nada coincide"
+              hint="Prueba con otro filtro o quita la búsqueda."
+              action={
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setQuery('')
+                    setStateFilter('all')
+                  }}
+                >
+                  Quitar filtros
+                </button>
+              }
+            />
           ) : (
             filteredRuns.map((run) => {
               const origin = getRunOrigin(run.objectKey)
@@ -748,8 +801,20 @@ export function RunHistoryView({
                     onClick={() => setSelectedHistoryRunId(run.runId)}
                   >
                     <div className="run-item-top">
-                      <span className="run-short-id">
-                        #{run.shortId}
+                      <div className="run-object-key" title={run.objectKey}>
+                        {run.objectKey}
+                      </div>
+                    </div>
+                    <div className="run-item-top">
+                      <RunStatusBadge state={run.state} stage={STATE_LABELS[run.state]} />
+                      <span className="run-meta">{formatShortDateTime(run.createdAt)}</span>
+                    </div>
+                    {run.failureReason ? (
+                      <div className="run-failure-tag">{run.failureReason}</div>
+                    ) : null}
+                    <div className="run-meta history-item-footer">
+                      <span>
+                        <span className="run-short-id">#{run.shortId}</span>
                         {origin ? (
                           <>
                             {' '}
@@ -759,20 +824,10 @@ export function RunHistoryView({
                           </>
                         ) : null}
                       </span>
-                      <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
-                    </div>
-                    <div className="run-object-key" title={run.objectKey}>
-                      {run.objectKey}
-                    </div>
-                    {run.failureReason ? (
-                      <div className="run-failure-tag">{run.failureReason}</div>
-                    ) : null}
-                    <div className="run-meta history-item-footer">
                       <span>{formatDuration(run.createdAt, run.updatedAt)}</span>
                       {run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels) ? (
                         <span>{formatCostDisplay(run.cost)}</span>
                       ) : null}
-                      <span>{formatDateTime(run.createdAt)}</span>
                     </div>
                   </button>
                   <DeleteItemButton
@@ -803,14 +858,12 @@ export function RunHistoryView({
       <main className="workspace history-detail-pane">
         {selectedHistoryRunId === null ? (
           <div className="empty-workspace">
-            <h2>Historial de Ejecuciones</h2>
-            <p>
-              Selecciona una Ejecución en la lista de la izquierda para inspeccionar su Spec,
-              Veredictos, pruebas, Pull Request y consumo de tokens.
-            </p>
+            <h2>Elige una ejecución</h2>
+            <p>Verás qué pasó, cuánto costó y la PR que salió.</p>
           </div>
         ) : detailState.kind === 'loaded' && detailState.detail.runId === selectedHistoryRunId ? (
           <RunHistoryDetail
+            key={detailState.detail.runId}
             detail={detailState.detail}
             token={token}
             onLogout={onLogout}
@@ -827,16 +880,14 @@ export function RunHistoryView({
             <button
               type="button"
               className="btn"
-              style={{ marginTop: '0.85rem' }}
+              style={{ marginTop: 'var(--space-3)' }}
               onClick={() => setDetailReloadTick((n) => n + 1)}
             >
               Reintentar
             </button>
           </div>
         ) : (
-          <div className="empty-workspace">
-            <p>Cargando detalle de la Ejecución…</p>
-          </div>
+          <Loading label="Cargando detalle…" />
         )}
       </main>
     </div>
