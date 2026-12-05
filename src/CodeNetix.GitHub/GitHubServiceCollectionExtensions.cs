@@ -1,5 +1,6 @@
 using CodeNetix.Contracts;
 using CodeNetix.GitHub.Data;
+using CodeNetix.GitHub.Features.CleanHistory;
 using CodeNetix.GitHub.Features.ListLabeledIssues;
 using CodeNetix.GitHub.Features.NotifyIssue;
 using CodeNetix.GitHub.Features.PublishPullRequest;
@@ -48,6 +49,7 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<IIssueReader, IssueReader>();
         services.TryAddSingleton<IIssueNotifier, IssueNotifier>();
         services.TryAddSingleton<IPullRequestPublisher, PullRequestPublisher>();
+        services.AddSingleton<IRunDataPurger, GitHubRunDataPurger>();
         services.TryAddSingleton<ILabeledIssueSource, LabeledIssueSource>();
         services.TryAddSingleton<ISentryTrackingIssues, SentryTrackingIssues>();
         services.TryAddSingleton<WorkflowRunSource>();

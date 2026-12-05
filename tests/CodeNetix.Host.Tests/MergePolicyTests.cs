@@ -266,7 +266,7 @@ public sealed class MergePolicyTests : IDisposable
         var minorBody = PullRequestBodyBuilder.BuildBody(Guid.CreateVersion7(), Guid.CreateVersion7(), "acme", "app", 10, spec, [], report, redactor, policy: minorPolicy);
 
         Assert.DoesNotContain(PullRequestBodyBuilder.NeedsAttentionTitlePrefix, minorTitle, StringComparison.Ordinal);
-        Assert.Contains("## Clasificación de riesgo", minorBody, StringComparison.Ordinal);
+        Assert.Contains("<summary>Clasificación de riesgo</summary>", minorBody, StringComparison.Ordinal);
         Assert.Contains("`Minor`", minorBody, StringComparison.Ordinal);
 
         var attentionPolicy = new PolicyResult(
@@ -278,7 +278,7 @@ public sealed class MergePolicyTests : IDisposable
         var attentionBody = PullRequestBodyBuilder.BuildBody(Guid.CreateVersion7(), Guid.CreateVersion7(), "acme", "app", 10, spec, [], report, redactor, policy: attentionPolicy);
 
         Assert.StartsWith(PullRequestBodyBuilder.NeedsAttentionTitlePrefix, attentionTitle, StringComparison.Ordinal);
-        Assert.Contains("## Clasificación de riesgo", attentionBody, StringComparison.Ordinal);
+        Assert.Contains("<summary>Clasificación de riesgo</summary>", attentionBody, StringComparison.Ordinal);
         Assert.Contains("`NeedsAttention`", attentionBody, StringComparison.Ordinal);
         Assert.Contains("450 > 400", attentionBody, StringComparison.Ordinal);
         Assert.Contains("`src/Security/Auth.cs`", attentionBody, StringComparison.Ordinal);
@@ -327,7 +327,7 @@ public sealed class MergePolicyTests : IDisposable
 
         var pr = Assert.Single(factory.GitHub!.PullRequestsOn("acme", "minorrepo"));
         Assert.DoesNotContain(PullRequestBodyBuilder.NeedsAttentionTitlePrefix, pr.Title, StringComparison.Ordinal);
-        Assert.Contains("## Clasificación de riesgo", pr.Body, StringComparison.Ordinal);
+        Assert.Contains("<summary>Clasificación de riesgo</summary>", pr.Body, StringComparison.Ordinal);
         Assert.Contains("`Minor`", pr.Body, StringComparison.Ordinal);
     }
 
@@ -373,7 +373,7 @@ public sealed class MergePolicyTests : IDisposable
 
         var pr = Assert.Single(factory.GitHub!.PullRequestsOn("acme", "riskyrepo"));
         Assert.StartsWith(PullRequestBodyBuilder.NeedsAttentionTitlePrefix, pr.Title, StringComparison.Ordinal);
-        Assert.Contains("## Clasificación de riesgo", pr.Body, StringComparison.Ordinal);
+        Assert.Contains("<summary>Clasificación de riesgo</summary>", pr.Body, StringComparison.Ordinal);
         Assert.Contains("`NeedsAttention`", pr.Body, StringComparison.Ordinal);
         Assert.Contains("`src/App/App.csproj`", pr.Body, StringComparison.Ordinal);
         Assert.Contains("`src/Security/Auth.cs`", pr.Body, StringComparison.Ordinal);

@@ -3,6 +3,7 @@ using CodeNetix.Pipeline.Data;
 using CodeNetix.Pipeline.Events;
 using CodeNetix.Pipeline.Features.Budget;
 using CodeNetix.Pipeline.Features.CancelRun;
+using CodeNetix.Pipeline.Features.CleanHistory;
 using CodeNetix.Pipeline.Features.DispatchEvents;
 using CodeNetix.Pipeline.Features.GetRun;
 using CodeNetix.Pipeline.Features.RunPipeline;
@@ -38,6 +39,7 @@ public static class PipelineServiceCollectionExtensions
         services.AddSingleton<IRunReader, RunReader>();
         services.AddSingleton<RunCancellationRegistry>();
         services.AddSingleton<IRunControl, RunControl>();
+        services.AddSingleton<IRunHistory, RunHistory>();
         services.AddSingleton<EventDispatchSignal>();
         services.AddSingleton<IEventDispatchSignal>(sp => sp.GetRequiredService<EventDispatchSignal>());
         services.AddSingleton<IRunDispatchHandler, RunDispatchHandler>();

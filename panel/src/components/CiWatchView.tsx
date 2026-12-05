@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  deleteHistoryItem,
   fetchCiWatchOverview,
   isSafeHttpUrl,
   UnauthorizedError,
@@ -13,13 +14,17 @@ import type {
   CiWatchOverviewResponse,
 } from '../api/generated'
 import { formatDateTime } from '../history/runMetrics'
+import { CI_FAILURES_NOUN, CleanupButton, DeleteItemButton } from './HistoryCleanup'
 import { executeToggleCiWatch } from './RepoIssuePicker'
+import { EmptyState, Icon, Loading, StatusBadge, type Tone } from './StatusBadge'
 
 export const CI_APP_PERMISSION_ADVICE =
   'Añade Actions: read y Checks: read, y acepta el cambio en la instalación.'
 
-export const NO_WATCHED_REPOS_MESSAGE =
-  'Todavía no estás vigilando ningún repositorio. Abre «Mis repos» y activa el interruptor «Vigilar CI» en los repos cuya rama principal quieras vigilar.'
+export const NO_WATCHED_REPOS_MESSAGE = 'Aún no vigilas ningún repositorio.'
+
+export const NO_WATCHED_REPOS_HINT =
+  'Elige los repos cuya rama principal quieres vigilar y CodeNetix propondrá el arreglo cuando falle.'
 
 export const CI_OUTCOME_LABELS: Record<CiFailureOutcome, string> = {
   RunLaunched: 'Ejecución lanzada',
@@ -36,29 +41,29 @@ export const CI_REPO_STATUS_LABELS: Record<CiRepositoryStatus, string> = {
   Unavailable: 'Sin respuesta',
 }
 
-function outcomePillClass(outcome: CiFailureOutcome): string {
+function outcomeTone(outcome: CiFailureOutcome): Tone {
   switch (outcome) {
     case 'RunLaunched':
     case 'AlreadyFixed':
-      return 'pill pill-live'
+      return 'success'
     case 'DailyLimit':
-      return 'pill pill-reconnecting'
+      return 'warning'
     case 'Duplicate':
     case 'SelfCaused':
-      return 'pill'
+      return 'neutral'
   }
 }
 
-function repoStatusPillClass(status: CiRepositoryStatus): string {
+function repoStatusTone(status: CiRepositoryStatus): Tone {
   switch (status) {
     case 'Ok':
-      return 'pill pill-live'
+      return 'success'
     case 'MissingPermission':
-      return 'pill pill-error'
+      return 'danger'
     case 'Unavailable':
-      return 'pill pill-reconnecting'
+      return 'warning'
     case 'Pending':
-      return 'pill'
+      return 'neutral'
   }
 }
 
@@ -178,6 +183,22 @@ export function CiWatchView({
     [token, stoppingRepo, onLogout],
   )
 
+  const handleDeleteFailure = useCallback(
+    async (failureId: string) => {
+      try {
+        await deleteHistoryItem(token, 'ciFailures', failureId)
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onLogout(err.message)
+          return
+        }
+        throw err
+      }
+      setManualTick((n) => n + 1)
+    },
+    [token, onLogout],
+  )
+
   const watchedRepositories = overview?.watchedRepositories ?? []
   const failures = overview?.failures ?? []
   const hasMissingRepoPermission = watchedRepositories.some(
@@ -200,23 +221,21 @@ export function CiWatchView({
         <div className="ci-content">
           <header className="history-detail-header">
             <div className="history-detail-title-block">
-              <h1>Vigilancia del CI y despliegues</h1>
-              <p className="ci-subtitle">
-                CodeNetix comprueba la rama principal de los repos que marques y propone un arreglo en PR cuando falla un
-                workflow de GitHub Actions.
-              </p>
+              <h1>Vigilancia del CI</h1>
+              <p className="ci-subtitle">Si falla la rama principal de un repo vigilado, CodeNetix propone el arreglo.</p>
             </div>
             <div className="history-detail-actions">
-              <button type="button" className="btn" onClick={onOpenRepoPicker}>
-                Mis repos
-              </button>
               <button
                 type="button"
-                className="btn"
+                className="btn btn-ghost"
                 onClick={() => setManualTick((n) => n + 1)}
                 disabled={loading}
               >
+                <Icon name={loading ? 'spinner' : 'refresh'} />
                 {loading ? 'Actualizando…' : 'Actualizar'}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={onOpenRepoPicker}>
+                Mis repos
               </button>
             </div>
           </header>
@@ -233,7 +252,7 @@ export function CiWatchView({
 
           {overview === null && loading ? (
             <section className="history-section">
-              <p className="history-empty-note">Cargando vigilancia del CI…</p>
+              <Loading label="Cargando vigilancia del CI…" />
             </section>
           ) : (
             <>
@@ -244,12 +263,16 @@ export function CiWatchView({
                   </h2>
                 </div>
                 {watchedRepositories.length === 0 ? (
-                  <div className="ci-empty-watched" role="status">
-                    <p>{NO_WATCHED_REPOS_MESSAGE}</p>
-                    <button type="button" className="btn btn-primary" onClick={onOpenRepoPicker}>
-                      Activar en Mis repos
-                    </button>
-                  </div>
+                  <EmptyState
+                    title={NO_WATCHED_REPOS_MESSAGE}
+                    hint={NO_WATCHED_REPOS_HINT}
+                    action={
+                      <button type="button" className="btn btn-primary" onClick={onOpenRepoPicker}>
+                        Elegir repos
+                        <Icon name="arrow" />
+                      </button>
+                    }
+                  />
                 ) : (
                   <ul className="ci-watched-list">
                     {watchedRepositories.map((repo) => (
@@ -267,13 +290,28 @@ export function CiWatchView({
               <section className="history-section" aria-labelledby="ci-failures-heading">
                 <div className="history-section-head">
                   <h2 id="ci-failures-heading">Fallos detectados ({failures.length})</h2>
+                  {failures.length > 0 ? (
+                    <CleanupButton
+                      token={token}
+                      noun={CI_FAILURES_NOUN}
+                      onCleaned={() => setManualTick((n) => n + 1)}
+                      onLogout={onLogout}
+                    />
+                  ) : null}
                 </div>
                 {failures.length === 0 ? (
-                  <p className="history-empty-note">
-                    {watchedRepositories.length === 0
-                      ? 'Activa «Vigilar CI» en algún repositorio para empezar a registrar fallos de GitHub Actions.'
-                      : 'Todavía no se han detectado ejecuciones fallidas en la rama principal de tus repos vigilados.'}
-                  </p>
+                  <EmptyState
+                    title={
+                      watchedRepositories.length === 0
+                        ? 'Sin repos vigilados, sin fallos que ver'
+                        : 'Todo en verde'
+                    }
+                    hint={
+                      watchedRepositories.length === 0
+                        ? 'Activa «Vigilar CI» en algún repositorio.'
+                        : 'No se ha detectado ningún fallo en la rama principal.'
+                    }
+                  />
                 ) : (
                   <ul className="ci-failures-list">
                     {failures.map((failure) => (
@@ -281,6 +319,7 @@ export function CiWatchView({
                         key={failure.id}
                         failure={failure}
                         onOpenRun={onOpenRun}
+                        onDelete={handleDeleteFailure}
                       />
                     ))}
                   </ul>
@@ -305,7 +344,7 @@ export function CiPermissionBanner({ warning }: { warning: CiPermissionWarningRe
   return (
     <div className="warning-banner ci-permission-banner" role="alert">
       <div className="ci-permission-text">
-        <strong>Faltan permisos para leer GitHub Actions o Checks.</strong> {message}
+        <strong>Faltan permisos en GitHub.</strong> {message}
       </div>
       {warning.settingsUrl && isSafeHttpUrl(warning.settingsUrl) ? (
         <div className="ci-permission-actions">
@@ -348,9 +387,7 @@ function WatchedRepoRow({
         <div className="ci-watched-title">
           <strong>{repo.fullName}</strong>
           {repo.branch ? <code>{repo.branch}</code> : null}
-          <span className={repoStatusPillClass(repo.status)}>
-            {CI_REPO_STATUS_LABELS[repo.status]}
-          </span>
+          <StatusBadge tone={repoStatusTone(repo.status)} label={CI_REPO_STATUS_LABELS[repo.status]} />
         </div>
         <div className="run-meta">
           {repo.lastCheckedAt
@@ -375,9 +412,12 @@ function WatchedRepoRow({
 export function CiFailureCard({
   failure,
   onOpenRun,
+  onDelete,
 }: {
   failure: CiFailureInfo
   onOpenRun: (runId: string) => void
+  /** Si se pasa, aparece el botón de borrar este fallo del registro. */
+  onDelete?: (failureId: string) => Promise<void>
 }) {
   return (
     <li className="ci-failure-card">
@@ -389,23 +429,27 @@ export function CiFailureCard({
             {failure.workflow} <code>#{failure.runNumber}</code>
           </span>
         </div>
-        <span className={outcomePillClass(failure.outcome)}>
-          {CI_OUTCOME_LABELS[failure.outcome]}
-        </span>
+        <StatusBadge tone={outcomeTone(failure.outcome)} label={CI_OUTCOME_LABELS[failure.outcome]} />
       </div>
 
       <div className="ci-failure-meta">
-        <span>
-          Rama: <code>{failure.branch}</code>
-        </span>
-        <span>
-          Commit: <code>{failure.headSha.slice(0, 7)}</code>
-        </span>
-        <span>Resultado: {conclusionLabel(failure.conclusion)}</span>
-        <span>Hora: {formatDateTime(failure.failedAt)}</span>
+        <span className="ci-failure-result">{conclusionLabel(failure.conclusion)}</span>
+        <span>{formatDateTime(failure.failedAt)}</span>
       </div>
 
       {failure.detail ? <p className="ci-failure-detail">{failure.detail}</p> : null}
+
+      <details className="fold">
+        <summary>Detalles técnicos</summary>
+        <div className="ci-failure-meta">
+          <span>
+            Rama: <code>{failure.branch}</code>
+          </span>
+          <span>
+            Commit: <code>{failure.headSha.slice(0, 7)}</code>
+          </span>
+        </div>
+      </details>
 
       <div className="ci-failure-actions">
         {isSafeHttpUrl(failure.runUrl) ? (
@@ -415,7 +459,7 @@ export function CiFailureCard({
             rel="noopener noreferrer"
             className="btn btn-sm"
           >
-            Ver ejecución en GitHub
+            Ver en GitHub
           </a>
         ) : null}
         {failure.runId ? (
@@ -424,8 +468,12 @@ export function CiFailureCard({
             className="btn btn-primary btn-sm"
             onClick={() => onOpenRun(failure.runId!)}
           >
-            Ver ejecución en el Panel
+            Ver ejecución
+            <Icon name="arrow" />
           </button>
+        ) : null}
+        {onDelete ? (
+          <DeleteItemButton what="este fallo del registro" onDelete={() => onDelete(failure.id)} />
         ) : null}
       </div>
     </li>

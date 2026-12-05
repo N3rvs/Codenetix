@@ -26,22 +26,30 @@ import {
   type GitHubReturnNotice,
   type HealthInfo,
 } from './api/client'
-import type { RunEvent, RunState, RunSummary } from './api/generated'
+import type { RunEvent, RunSummary } from './api/generated'
 import {
   buildPipelineGraph,
   deriveCurrentState,
   STATE_LABELS,
   type PipelineFlowNode,
 } from './graph/buildPipelineGraph'
+import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, type IconName } from './components/StatusBadge'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
 import { CiWatchView } from './components/CiWatchView'
 import { RunHistoryView } from './components/RunHistoryView'
 import { healthFromSettings, SecretsSettings } from './components/SecretsSettings'
-import { formatCostDisplay, getRunOrigin, RUN_ORIGIN_LABELS } from './history/runMetrics'
+import { formatCostDisplay, formatShortDateTime, getRunOrigin, RUN_ORIGIN_LABELS } from './history/runMetrics'
 import { selectDefaultNodeId, type TerminalScopeMode } from './terminal/stageOutput'
 
 const exampleCommand = 'docker exec codenetix codenetix fix <url-de-issue>'
+const STAGE_ICONS: Record<string, IconName> = {
+  pending: 'clock',
+  active: 'spinner',
+  completed: 'check',
+  failed: 'x',
+  cancelled: 'ban',
+}
 const retryDelayMs = 2000
 
 type HealthViewState =
@@ -82,7 +90,10 @@ function StageNode({ data }: NodeProps<PipelineFlowNode>) {
     >
       <Handle type="target" position={Position.Left} style={{ background: '#475569' }} />
       <div className="stage-node-head">
-        <span className="stage-node-title">{data.label}</span>
+        <span className="stage-node-title">
+          <Icon name={STAGE_ICONS[data.status] ?? 'clock'} size={13} />
+          {data.label}
+        </span>
         {data.badge ? <span className="stage-node-badge">{data.badge}</span> : null}
       </div>
       {data.subtitle ? <div className="stage-node-subtitle">{data.subtitle}</div> : null}
@@ -92,13 +103,6 @@ function StageNode({ data }: NodeProps<PipelineFlowNode>) {
 }
 
 const nodeTypes = { stage: StageNode }
-
-function statePillClass(state: RunState): string {
-  if (state === 'PullRequestCreated') return 'pill pill-live'
-  if (state === 'Failed') return 'pill pill-error'
-  if (state === 'Cancelled') return 'pill pill-reconnecting'
-  return 'pill'
-}
 
 function summarizeEvent(ev: RunEvent): string {
   switch (ev.type) {
@@ -209,25 +213,39 @@ function TokenGate({
       <section className="status-card">
         {diagnosticReasons ? (
           <>
-            <h1>CodeNetix necesita configuración</h1>
-            <p>La instancia está en marcha, pero no procesará trabajo hasta que completes la configuración:</p>
+            <div className="status-brand">
+              <span className="brand-mark" aria-hidden="true" />
+              CodeNetix
+            </div>
+            <h1>Falta configurar CodeNetix</h1>
+            <p>Está en marcha, pero no trabajará hasta que completes esto:</p>
             <ul>
               {diagnosticReasons.map((reason) => (
                 <li key={reason}>{reason}</li>
               ))}
             </ul>
-            <p>
-              Para pegar tus claves desde aquí, entra con el <code>admin-token</code> de esta instancia (está en{' '}
-              <code>/data/admin.token</code>: <code>docker exec codenetix cat /data/admin.token</code>).
-            </p>
+            <p>Para pegar tus claves aquí, entra con el <code>admin-token</code>.</p>
+            <details className="fold">
+              <summary>¿Dónde está el token?</summary>
+              <p>
+                En <code>/data/admin.token</code>: <code>docker exec codenetix cat /data/admin.token</code>
+              </p>
+            </details>
           </>
         ) : (
           <>
-            <h1>Acceso al Panel de CodeNetix</h1>
-            <p>
-              Introduce el <code>admin-token</code> de esta instancia (guardado en <code>/data/admin.token</code> o en{' '}
-              <code>CODENETIX__Host__AccessToken</code>). Se guardará localmente en tu navegador.
-            </p>
+            <div className="status-brand">
+              <span className="brand-mark" aria-hidden="true" />
+              CodeNetix
+            </div>
+            <h1>Entra al Panel</h1>
+            <p>Pega el <code>admin-token</code> de esta instancia. Se guarda solo en tu navegador.</p>
+            <details className="fold">
+              <summary>¿Dónde está el token?</summary>
+              <p>
+                En <code>/data/admin.token</code> o en <code>CODENETIX__Host__AccessToken</code>.
+              </p>
+            </details>
           </>
         )}
         <form className="token-form" onSubmit={handleSubmit}>
@@ -247,11 +265,74 @@ function TokenGate({
             </div>
           ) : null}
           <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? 'Comprobando token…' : 'Entrar al Panel'}
+            {submitting ? 'Comprobando…' : 'Entrar'}
           </button>
         </form>
       </section>
     </main>
+  )
+}
+
+/** Menú «Más»: lo poco habitual (configuración, cambiar de token) fuera de la vista principal. */
+function MoreMenu({ onSettings, onChangeToken }: { onSettings: () => void; onChangeToken: () => void }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className="menu" ref={rootRef}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-icon"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Más opciones"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="more" size={16} />
+      </button>
+      {open ? (
+        <div className="menu-list" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false)
+              onSettings()
+            }}
+          >
+            Configuración
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false)
+              onChangeToken()
+            }}
+          >
+            Cambiar token
+          </button>
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -285,6 +366,7 @@ function LivePanel({
   const [launchModalOpen, setLaunchModalOpen] = useState(false)
   const [ciReloadTick, setCiReloadTick] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(true)
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), [])
   const handleCiWatchChanged = useCallback(() => setCiReloadTick((n) => n + 1), [])
   const handleOpenRepoPicker = useCallback(() => setLaunchModalOpen(true), [])
@@ -818,68 +900,45 @@ function LivePanel({
     [runEvents],
   )
 
-  const hubPill =
+  const liveDot =
     hubStatus === 'connected'
-      ? { className: 'pill pill-live', label: 'En vivo' }
+      ? { className: 'live-dot live-dot--on', label: 'En vivo' }
       : hubStatus === 'reconnecting'
-        ? { className: 'pill pill-reconnecting', label: 'Reconectando…' }
+        ? { className: 'live-dot live-dot--warn', label: 'Reconectando…' }
         : hubStatus === 'connecting'
-          ? { className: 'pill', label: 'Conectando…' }
-          : { className: 'pill pill-error', label: 'Sin conexión en vivo' }
+          ? { className: 'live-dot', label: 'Conectando…' }
+          : { className: 'live-dot live-dot--off', label: 'Sin conexión en vivo' }
+
+  const tabs: ReadonlyArray<{ id: PanelTab; label: string }> = [
+    { id: 'live', label: 'En vivo' },
+    { id: 'history', label: 'Historial' },
+    { id: 'ci', label: 'CI' },
+  ]
 
   return (
     <div className="panel-shell">
       <header className="topbar">
         <div className="topbar-left">
-          <span className="brand">CodeNetix</span>
+          <span className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            CodeNetix
+          </span>
           <nav className="view-tabs" role="tablist" aria-label="Vistas del Panel">
-            <button
-              id="tab-live"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'live'}
-              aria-controls="panel-live"
-              className={`view-tab${activeTab === 'live' ? ' active' : ''}`}
-              onClick={() => setActiveTab('live')}
-            >
-              En vivo
-            </button>
-            <button
-              id="tab-history"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'history'}
-              aria-controls="panel-history"
-              className={`view-tab${activeTab === 'history' ? ' active' : ''}`}
-              onClick={() => setActiveTab('history')}
-            >
-              Historial
-            </button>
-            <button
-              id="tab-ci"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'ci'}
-              aria-controls="panel-ci"
-              className={`view-tab${activeTab === 'ci' ? ' active' : ''}`}
-              onClick={() => setActiveTab('ci')}
-            >
-              CI
-            </button>
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                id={`tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                aria-controls={`panel-${tab.id}`}
+                className={`view-tab${activeTab === tab.id ? ' active' : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </nav>
-          <span className="pill pill-live">Listo</span>
-          {activeTab === 'live' && selectedRun ? (
-            <span className={hubPill.className}>{hubPill.label}</span>
-          ) : null}
-          {activeTab === 'live' && selectedRun && hubStatus === 'disconnected' ? (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setReconnectAttempt((n) => n + 1)}
-            >
-              Reconectar
-            </button>
-          ) : null}
         </div>
         <div className="topbar-right">
           <button
@@ -887,19 +946,10 @@ function LivePanel({
             className="btn btn-primary"
             onClick={() => setLaunchModalOpen(true)}
           >
+            <Icon name="plus" />
             Lanzar trabajo
           </button>
-          {activeTab === 'live' ? (
-            <button type="button" className="btn" onClick={() => void refreshRuns()} disabled={loadingRuns}>
-              {loadingRuns ? 'Actualizando…' : 'Actualizar'}
-            </button>
-          ) : null}
-          <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
-            Configuración
-          </button>
-          <button type="button" className="btn" onClick={() => onLogout()}>
-            Cambiar token
-          </button>
+          <MoreMenu onSettings={() => setSettingsOpen(true)} onChangeToken={() => onLogout()} />
         </div>
       </header>
 
@@ -925,13 +975,36 @@ function LivePanel({
       <div id="panel-live" role="tabpanel" aria-labelledby="tab-live" className="panel-body">
         <aside className="sidebar">
           <div className="sidebar-header">
-            <h2>Ejecuciones ({runs.length})</h2>
+            <h2>
+              Ejecuciones <span className="count">{runs.length}</span>
+            </h2>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => void refreshRuns()}
+              disabled={loadingRuns}
+              aria-label="Actualizar la lista"
+            >
+              <Icon name={loadingRuns ? 'spinner' : 'refresh'} />
+              {loadingRuns ? 'Actualizando…' : 'Actualizar'}
+            </button>
           </div>
           <div className="runs-list">
             {runs.length === 0 ? (
-              <p className="run-meta" style={{ padding: '0.75rem' }}>
-                Todavía no hay Ejecuciones registradas.
-              </p>
+              loadingRuns ? (
+                <Loading label="Cargando…" />
+              ) : (
+                <EmptyState
+                  title="Aún no hay ejecuciones"
+                  hint="Elige una issue y CodeNetix propondrá el arreglo."
+                  action={
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setLaunchModalOpen(true)}>
+                      Lanza la primera
+                      <Icon name="arrow" />
+                    </button>
+                  }
+                />
+              )
             ) : (
               runs.map((run) => {
                 const origin = getRunOrigin(run.objectKey)
@@ -939,6 +1012,7 @@ function LivePanel({
                   <button
                     key={run.runId}
                     type="button"
+                    aria-current={run.runId === selectedRunId ? 'true' : undefined}
                     className={`run-item${run.runId === selectedRunId ? ' selected' : ''}`}
                     onClick={() => {
                       if (run.runId !== selectedRunId) {
@@ -950,24 +1024,24 @@ function LivePanel({
                       }
                     }}
                   >
-                    <div className="run-item-top">
-                      <span className="run-short-id">
-                        #{run.shortId}
-                        {origin ? (
-                          <>
-                            {' '}
-                            <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
-                              {RUN_ORIGIN_LABELS[origin]}
-                            </span>
-                          </>
-                        ) : null}
-                      </span>
-                      <span className={statePillClass(run.state)}>{STATE_LABELS[run.state]}</span>
-                    </div>
                     <div className="run-object-key" title={run.objectKey}>
                       {run.objectKey}
                     </div>
-                    <div className="run-meta">{new Date(run.createdAt).toLocaleString('es-ES')}</div>
+                    <div className="run-item-top">
+                      <RunStatusBadge state={run.state} stage={STATE_LABELS[run.state]} />
+                      <span className="run-meta">{formatShortDateTime(run.createdAt)}</span>
+                    </div>
+                    <div className="run-meta">
+                      <span className="run-short-id">#{run.shortId}</span>
+                      {origin ? (
+                        <>
+                          {' '}
+                          <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
+                            {RUN_ORIGIN_LABELS[origin]}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
                   </button>
                 )
               })
@@ -977,26 +1051,38 @@ function LivePanel({
 
         <main className="workspace">
           {errorMessage ? (
-            <div className="error-banner" style={{ margin: '0.75rem 1.25rem 0' }} role="alert">
+            <div className="error-banner run-alert" role="alert">
               {errorMessage}
             </div>
           ) : null}
 
           {selectedRun && liveRunInfo ? (
             <>
-              <div className="run-header">
+              <div className="view-header">
                 <div>
-                  <h1>
-                    Ejecución <code>#{selectedRun.shortId}</code> · {selectedRun.objectKey}
-                  </h1>
-                  <div className="run-header-sub">
-                    Estado: <strong>{STATE_LABELS[liveRunInfo.state]}</strong>
-                    {' · '}Coste: <strong>{formatCostDisplay(selectedRun.cost)}</strong>
-                    {liveRunInfo.failureReason ? ` · Motivo: ${liveRunInfo.failureReason}` : ''}
-                    {liveRunInfo.failureDetail ? ` — ${liveRunInfo.failureDetail}` : ''}
+                  <h1>{selectedRun.objectKey}</h1>
+                  <div className="view-header-sub">
+                    <RunStatusBadge state={liveRunInfo.state} stage={STATE_LABELS[liveRunInfo.state]} />
+                    {!isRunFinished(liveRunInfo.state) ? (
+                      <span className="meta-item">{STATE_LABELS[liveRunInfo.state]}</span>
+                    ) : null}
+                    <span className="meta-item">
+                      Coste <strong>{formatCostDisplay(selectedRun.cost)}</strong>
+                    </span>
+                    <span className="run-short-id">#{selectedRun.shortId}</span>
+                    <span className={liveDot.className}>{liveDot.label}</span>
+                    {hubStatus === 'disconnected' ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setReconnectAttempt((n) => n + 1)}
+                      >
+                        Reconectar
+                      </button>
+                    ) : null}
                   </div>
                 </div>
-                <div className="run-header-actions">
+                <div className="view-header-actions">
                   <button
                     type="button"
                     className="btn btn-danger"
@@ -1025,10 +1111,21 @@ function LivePanel({
                       className="btn btn-primary"
                     >
                       Ver PR #{prOpenedEvent.number}
+                      <Icon name="arrow" />
                     </a>
                   ) : null}
                 </div>
               </div>
+
+              {liveRunInfo.failureReason || liveRunInfo.failureDetail ? (
+                <div className="error-banner run-alert" role="alert">
+                  <span>
+                    {liveRunInfo.failureReason ? <strong>{liveRunInfo.failureReason}</strong> : null}
+                    {liveRunInfo.failureReason && liveRunInfo.failureDetail ? ': ' : ''}
+                    {liveRunInfo.failureDetail}
+                  </span>
+                </div>
+              ) : null}
 
               <div className="graph-container">
                 <ReactFlow
@@ -1048,45 +1145,69 @@ function LivePanel({
                 </ReactFlow>
               </div>
 
-              <div className="inspector-panel">
-                <LiveTerminal
-                  runId={selectedRun.runId}
-                  selectedNodeId={effectiveSelectedNodeId}
-                  selectedNodeLabel={selectedNodeLabel}
-                  events={runEvents}
-                  scopeMode={terminalScopeMode}
-                  onScopeModeChange={setTerminalScopeMode}
-                />
+              <div className="inspector-wrap">
+                <button
+                  type="button"
+                  className="inspector-toggle"
+                  aria-expanded={inspectorOpen}
+                  aria-controls="inspector-panel"
+                  onClick={() => setInspectorOpen((open) => !open)}
+                >
+                  <span>Terminal y actividad</span>
+                  <span>{inspectorOpen ? 'Ocultar' : 'Mostrar'}</span>
+                </button>
+                {inspectorOpen ? (
+                  <div id="inspector-panel" className="inspector-panel">
+                    <LiveTerminal
+                      runId={selectedRun.runId}
+                      selectedNodeId={effectiveSelectedNodeId}
+                      selectedNodeLabel={selectedNodeLabel}
+                      events={runEvents}
+                      scopeMode={terminalScopeMode}
+                      onScopeModeChange={setTerminalScopeMode}
+                    />
 
-                <section className="events-panel">
-                  <div className="events-panel-header">
-                    <span>Eventos en vivo ({runEvents.length})</span>
-                    <span>Último seq: {runEvents.length > 0 ? runEvents[runEvents.length - 1].seq : 0}</span>
-                  </div>
-                  <div className="events-list">
-                    {[...runEvents].reverse().map((ev) => (
-                      <div key={ev.seq} className="event-row">
-                        <span className="event-seq">#{ev.seq}</span>
-                        <span className="event-type">{ev.type}</span>
-                        <span className="event-detail">{summarizeEvent(ev)}</span>
-                        <span className="event-time">{formatTime(ev.at)}</span>
+                    <section className="events-panel" aria-label="Actividad">
+                      <div className="events-panel-header">
+                        <span>Actividad</span>
+                        <span>{runEvents.length}</span>
                       </div>
-                    ))}
+                      <div className="events-list">
+                        {[...runEvents].reverse().map((ev) => (
+                          <div key={ev.seq} className="event-row">
+                            <span className="event-seq">#{ev.seq}</span>
+                            <span className="event-type">{ev.type}</span>
+                            <span className="event-detail">{summarizeEvent(ev)}</span>
+                            <span className="event-time">{formatTime(ev.at)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
                   </div>
-                </section>
+                ) : null}
               </div>
             </>
           ) : selectedRunId !== null && loadingRuns ? (
-            <div className="empty-workspace">
-              <p>Cargando Ejecución…</p>
-            </div>
+            <Loading label="Cargando ejecución…" />
           ) : (
             <div className="empty-workspace">
-              <h2>CodeNetix está en marcha</h2>
-              <p>Lanza una Ejecución sobre una issue de GitHub para ver la cadena de montaje en directo:</p>
-              <pre>
-                <code>{exampleCommand}</code>
-              </pre>
+              <h2>Aún no hay ejecuciones</h2>
+              <p>Lanza la primera y verás aquí cómo avanza, paso a paso.</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ marginTop: 'var(--space-3)' }}
+                onClick={() => setLaunchModalOpen(true)}
+              >
+                Lanzar el primer trabajo
+                <Icon name="arrow" />
+              </button>
+              <details className="fold">
+                <summary>También desde la terminal</summary>
+                <pre>
+                  <code>{exampleCommand}</code>
+                </pre>
+              </details>
             </div>
           )}
         </main>
@@ -1216,7 +1337,7 @@ function AppContent() {
     return (
       <main className="status-screen">
         <section className="status-card">
-          <p>Comprobando el estado de CodeNetix…</p>
+          <Loading label="Comprobando CodeNetix…" inline />
         </section>
       </main>
     )
@@ -1226,8 +1347,8 @@ function AppContent() {
     return (
       <main className="status-screen">
         <section className="status-card">
-          <h1>No se puede contactar con CodeNetix</h1>
-          <p>Reintentando…</p>
+          <h1>No se oye a CodeNetix</h1>
+          <Loading label="Reintentando…" inline />
         </section>
       </main>
     )
@@ -1239,7 +1360,8 @@ function AppContent() {
     return (
       <main className="status-screen">
         <section className="status-card">
-          <h1>CodeNetix está arrancando…</h1>
+          <h1>CodeNetix está arrancando</h1>
+          <Loading label="Un momento…" inline />
         </section>
       </main>
     )

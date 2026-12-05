@@ -11,64 +11,85 @@ namespace CodeNetix.Pipeline.Features.RunPipeline;
 internal static class PullRequestBodyBuilder
 {
     private const int MaxTitleLength = 200;
+    private const int MaxFallbackTitleLength = 72;
+    private const int MaxSummarySentences = 2;
+    private const int MaxSummaryChars = 300;
     private const int MaxNewTestsListed = 50;
     private const int MaxProtectedPathsListed = 50;
 
     public const string NeedsAttentionTitlePrefix = "[Requiere atención] ";
 
-    public static string BuildTitle(long issueNumber, string issueTitle, ISecretRedactor redactor, PolicyResult? policy = null)
+    /// <summary>
+    /// Título corto (historia 10.1): <c>fix(#N): {summary}</c>; sin <paramref name="summary"/> se recorta el título
+    /// anterior (<c>fix(#N): {issueTitle}</c>) a 72 caracteres con «…».
+    /// </summary>
+    public static string BuildTitle(long issueNumber, string issueTitle, ISecretRedactor redactor, PolicyResult? policy = null, string? summary = null)
     {
         ArgumentNullException.ThrowIfNull(redactor);
+        var cleanSummary = CollapseSingleLine(summary);
         var cleanIssueTitle = CollapseSingleLine(issueTitle);
-        var raw = string.IsNullOrEmpty(cleanIssueTitle)
-            ? string.Create(CultureInfo.InvariantCulture, $"fix: resolver #{issueNumber}")
-            : string.Create(CultureInfo.InvariantCulture, $"fix(#{issueNumber}): {cleanIssueTitle}");
-        if (policy?.RiskClass == RiskClass.NeedsAttention)
-        {
-            raw = NeedsAttentionTitlePrefix + raw;
-        }
-
-        return TextLimits.Truncate(redactor.Redact(raw), MaxTitleLength);
+        var prefix = string.Create(CultureInfo.InvariantCulture, $"fix(#{issueNumber}): ");
+        var raw = cleanSummary.Length > 0
+            ? prefix + cleanSummary
+            : string.IsNullOrEmpty(cleanIssueTitle)
+                ? string.Create(CultureInfo.InvariantCulture, $"fix: resolver #{issueNumber}")
+                : prefix + cleanIssueTitle;
+        return FinishTitle(raw, redactor, policy);
     }
 
-    public static string BuildCiTitle(CiFailureInfo ciFailure, string problem, ISecretRedactor redactor, PolicyResult? policy = null)
+    /// <summary>Como <see cref="BuildTitle"/> para un fallo de CI: <c>fix(ci): {summary}</c>.</summary>
+    public static string BuildCiTitle(CiFailureInfo ciFailure, string problem, ISecretRedactor redactor, PolicyResult? policy = null, string? summary = null)
     {
         ArgumentNullException.ThrowIfNull(ciFailure);
         ArgumentNullException.ThrowIfNull(redactor);
         var workflow = CollapseSingleLine(ciFailure.Workflow);
         var cleanProblem = CollapseSingleLine(problem);
-        var raw = string.IsNullOrEmpty(cleanProblem)
-            ? string.Create(CultureInfo.InvariantCulture, $"fix(ci): arreglar fallo en {workflow} (#{ciFailure.RunNumber})")
-            : string.Create(CultureInfo.InvariantCulture, $"fix(ci): {workflow} — {cleanProblem}");
-        if (policy?.RiskClass == RiskClass.NeedsAttention)
-        {
-            raw = NeedsAttentionTitlePrefix + raw;
-        }
-
-        return TextLimits.Truncate(redactor.Redact(raw), MaxTitleLength);
+        var cleanSummary = CollapseSingleLine(summary);
+        var raw = cleanSummary.Length > 0
+            ? $"fix(ci): {cleanSummary}"
+            : string.IsNullOrEmpty(cleanProblem)
+                ? string.Create(CultureInfo.InvariantCulture, $"fix(ci): arreglar fallo en {workflow} (#{ciFailure.RunNumber})")
+                : $"fix(ci): {workflow} — {cleanProblem}";
+        return FinishTitle(raw, redactor, policy);
     }
 
-    public static string BuildCommitMessage(Guid runId, long issueNumber, string issueTitle, ISecretRedactor redactor)
+    private static string FinishTitle(string raw, ISecretRedactor redactor, PolicyResult? policy)
+    {
+        // Se redacta primero (un secreto no puede quedar partido por el recorte) y después se recorta a 72.
+        var title = TextLimits.Truncate(redactor.Redact(raw), MaxFallbackTitleLength);
+        if (policy?.RiskClass == RiskClass.NeedsAttention)
+        {
+            title = NeedsAttentionTitlePrefix + title;
+        }
+
+        return TextLimits.Truncate(title, MaxTitleLength);
+    }
+
+    public static string BuildCommitMessage(Guid runId, long issueNumber, string issueTitle, ISecretRedactor redactor, string? summary = null)
     {
         ArgumentNullException.ThrowIfNull(redactor);
-        var subject = BuildTitle(issueNumber, issueTitle, redactor);
+        var subject = BuildTitle(issueNumber, issueTitle, redactor, summary: summary);
         var raw = string.Create(
             CultureInfo.InvariantCulture,
             $"{subject}\n\nRefs #{issueNumber}\n{CodeNetixCommitIdentity.RunTrailer} {runId:D}");
         return redactor.Redact(raw);
     }
 
-    public static string BuildCiCommitMessage(Guid runId, CiFailureInfo ciFailure, string problem, ISecretRedactor redactor)
+    public static string BuildCiCommitMessage(Guid runId, CiFailureInfo ciFailure, string problem, ISecretRedactor redactor, string? summary = null)
     {
         ArgumentNullException.ThrowIfNull(ciFailure);
         ArgumentNullException.ThrowIfNull(redactor);
-        var subject = BuildCiTitle(ciFailure, problem, redactor);
+        var subject = BuildCiTitle(ciFailure, problem, redactor, summary: summary);
         var raw = string.Create(
             CultureInfo.InvariantCulture,
             $"{subject}\n\nOrigen: fallo de CI en {CollapseSingleLine(ciFailure.Workflow)} (#{ciFailure.RunNumber}, rama {CollapseSingleLine(ciFailure.Branch)})\n{CollapseSingleLine(ciFailure.RunUrl)}\n{CodeNetixCommitIdentity.RunTrailer} {runId:D}");
         return redactor.Redact(raw);
     }
 
+    /// <summary>
+    /// Cuerpo corto (historia 10.1): arriba un resumen de 5 líneas como mucho, debajo los avisos de severidad media o
+    /// superior y, en bloques <c>&lt;details&gt;</c> plegados, todo lo demás (no se pierde información).
+    /// </summary>
     public static string BuildBody(
         Guid runId,
         Guid eventId,
@@ -83,7 +104,8 @@ internal static class PullRequestBodyBuilder
         PolicyResult? policy = null,
         RunCostSummary? cost = null,
         ProjectProfile? profile = null,
-        CiFailureInfo? ciFailure = null)
+        CiFailureInfo? ciFailure = null,
+        TimeSpan? elapsed = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(verdicts);
@@ -92,51 +114,95 @@ internal static class PullRequestBodyBuilder
 
         var sb = new StringBuilder(2048);
 
-        // 1. Origen / Evento
-        sb.AppendLine("## Origen");
+        // 1. Resumen de cabecera (≤ 5 líneas).
+        sb.AppendLine($"**Qué fallaba:** {FirstSentences(spec.Problem, 1)}");
+        sb.AppendLine($"**Qué cambia:** {FirstSentences(spec.ProposedChange, MaxSummarySentences)}");
+        sb.AppendLine($"**Pruebas:** {TestsSummary(testReport)}");
+        if (ReviewSummary(verdicts) is { } review)
+        {
+            sb.AppendLine($"**Revisión:** {review}");
+        }
+
+        if (CostSummary(cost, costUsd, elapsed) is { } costLine)
+        {
+            sb.AppendLine($"**Coste:** {costLine}");
+        }
+
+        sb.AppendLine();
+
+        // 2. Origen mínimo: el enlace que cierra la issue (o el fallo de CI) tiene que verse sin desplegar nada.
         if (ciFailure is not null)
         {
-            var shortSha = ciFailure.HeadSha.Length > 8 ? ciFailure.HeadSha[..8] : ciFailure.HeadSha;
-            sb.AppendLine(string.Create(
-                CultureInfo.InvariantCulture,
-                $"- Fallo de CI: workflow {InlineCode(CollapseSingleLine(ciFailure.Workflow))} (ejecución #{ciFailure.RunNumber} en {InlineCode(CollapseSingleLine(ciFailure.Branch))}, commit {InlineCode(shortSha)}, conclusión {InlineCode(CollapseSingleLine(ciFailure.Conclusion))})"));
-            sb.AppendLine($"- Ejecución fallida: {CollapseSingleLine(ciFailure.RunUrl)}");
+            sb.AppendLine($"Origen: fallo de CI — {CollapseSingleLine(ciFailure.RunUrl)}");
         }
         else
         {
-            sb.AppendLine(string.Create(
-                CultureInfo.InvariantCulture,
-                $"- Issue: https://github.com/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{issueNumber} (Closes #{issueNumber})"));
-        }
-
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Evento: {InlineCode(eventId.ToString("D"))}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Ejecución: {InlineCode(runId.ToString("D"))} ({InlineCode(RunShortId.Of(runId))})"));
-        sb.AppendLine();
-
-        // 2. Spec
-        sb.AppendLine("## Spec");
-        sb.AppendLine($"**Problema:** {spec.Problem.Trim()}");
-        sb.AppendLine();
-        sb.AppendLine($"**Causa probable:** {spec.ProbableCause.Trim()}");
-        sb.AppendLine();
-        sb.AppendLine($"**Cambio propuesto:** {spec.ProposedChange.Trim()}");
-        sb.AppendLine();
-        sb.AppendLine("### Criterios de aceptación");
-        foreach (var criterion in spec.AcceptanceCriteria)
-        {
-            sb.AppendLine($"- {criterion.Trim()}");
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"Closes #{issueNumber}"));
         }
 
         sb.AppendLine();
 
-        // 3. Veredictos de revisión
-        sb.AppendLine("## Veredictos de revisión");
-        if (verdicts.Count == 0)
+        // 3. Avisos de severidad media o superior (la última ronda de cada revisor), uno por línea.
+        var important = LatestRound(verdicts)
+            .SelectMany(v => v.Findings.Select(f => (Verdict: v, Finding: f)))
+            .Where(x => IsMediumOrHigher(x.Finding.Severity))
+            .ToList();
+        if (important.Count > 0)
         {
-            sb.AppendLine("_Sin veredictos registrados._");
+            sb.AppendLine("**Avisos de los revisores (media o superior):**");
+            foreach (var (verdict, finding) in important)
+            {
+                sb.AppendLine($"- {InlineCode($"[{CollapseSingleLine(finding.Severity)}]")} {InlineCode(CollapseSingleLine(Location(finding)))} — {CollapseSingleLine(finding.Message)} ({ReviewerLabel(verdict.Reviewer)})");
+            }
+
+            sb.AppendLine();
         }
-        else
+
+        // 4. Bloques plegados.
+        AppendDetails(sb, "Origen", d =>
         {
+            if (ciFailure is not null)
+            {
+                var shortSha = ciFailure.HeadSha.Length > 8 ? ciFailure.HeadSha[..8] : ciFailure.HeadSha;
+                d.AppendLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"- Fallo de CI: workflow {InlineCode(CollapseSingleLine(ciFailure.Workflow))} (ejecución #{ciFailure.RunNumber} en {InlineCode(CollapseSingleLine(ciFailure.Branch))}, commit {InlineCode(shortSha)}, conclusión {InlineCode(CollapseSingleLine(ciFailure.Conclusion))})"));
+                d.AppendLine($"- Ejecución fallida: {CollapseSingleLine(ciFailure.RunUrl)}");
+            }
+            else
+            {
+                d.AppendLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"- Issue: https://github.com/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/issues/{issueNumber} (Closes #{issueNumber})"));
+            }
+
+            d.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Evento: {InlineCode(eventId.ToString("D"))}"));
+            d.AppendLine(string.Create(CultureInfo.InvariantCulture, $"- Ejecución: {InlineCode(runId.ToString("D"))} ({InlineCode(RunShortId.Of(runId))})"));
+        });
+
+        AppendDetails(sb, "Spec completa", d =>
+        {
+            d.AppendLine($"**Problema:** {spec.Problem.Trim()}");
+            d.AppendLine();
+            d.AppendLine($"**Causa probable:** {spec.ProbableCause.Trim()}");
+            d.AppendLine();
+            d.AppendLine($"**Cambio propuesto:** {spec.ProposedChange.Trim()}");
+            d.AppendLine();
+            d.AppendLine("**Criterios de aceptación**");
+            foreach (var criterion in spec.AcceptanceCriteria)
+            {
+                d.AppendLine($"- {criterion.Trim()}");
+            }
+        });
+
+        AppendDetails(sb, "Veredictos de revisión (todas las rondas y avisos)", d =>
+        {
+            if (verdicts.Count == 0)
+            {
+                d.AppendLine("_Sin veredictos registrados._");
+                return;
+            }
+
             foreach (var verdict in verdicts)
             {
                 var reviewerName = verdict.Reviewer.ToString().ToLowerInvariant();
@@ -147,24 +213,42 @@ internal static class PullRequestBodyBuilder
                     VerdictDecision.Rejected => "rejected",
                     _ => verdict.Decision.ToString(),
                 };
-                sb.AppendLine(string.Create(
+                d.AppendLine(string.Create(
                     CultureInfo.InvariantCulture,
                     $"- **Ronda {verdict.Round} — {reviewerName}** ({InlineCode(decisionName)} · {InlineCode(CollapseSingleLine(verdict.Model))}): {CollapseSingleLine(verdict.Summary)}"));
 
                 foreach (var finding in verdict.Findings)
                 {
-                    var location = finding.Line is > 0
-                        ? string.Create(CultureInfo.InvariantCulture, $"{finding.File}:{finding.Line.Value}")
-                        : finding.File;
-                    sb.AppendLine($"  - {InlineCode($"[{CollapseSingleLine(finding.Severity)}]")} {InlineCode(CollapseSingleLine(location))}: {CollapseSingleLine(finding.Message)}");
+                    d.AppendLine($"  - {InlineCode($"[{CollapseSingleLine(finding.Severity)}]")} {InlineCode(CollapseSingleLine(Location(finding)))}: {CollapseSingleLine(finding.Message)}");
                 }
             }
+        });
+
+        AppendDetails(sb, "Informe de tests", d => AppendTestReport(d, testReport, profile));
+
+        if (policy is not null)
+        {
+            AppendDetails(sb, "Clasificación de riesgo", d => AppendPolicy(d, policy));
         }
 
-        sb.AppendLine();
+        AppendDetails(sb, "Coste", d => AppendCost(d, cost, costUsd));
 
-        // 4. TestReport
-        sb.AppendLine("## Informe de tests");
+        return redactor.Redact(sb.ToString().TrimEnd());
+    }
+
+    private static void AppendDetails(StringBuilder sb, string summary, Action<StringBuilder> content)
+    {
+        sb.AppendLine("<details>");
+        sb.AppendLine($"<summary>{summary}</summary>");
+        sb.AppendLine();
+        content(sb);
+        sb.AppendLine();
+        sb.AppendLine("</details>");
+        sb.AppendLine();
+    }
+
+    private static void AppendTestReport(StringBuilder sb, TestReport testReport, ProjectProfile? profile)
+    {
         if (profile is not null)
         {
             var origin = profile.Origin == ProjectProfileOrigin.Config ? "configurado en codenetix.yml" : "detectado";
@@ -219,51 +303,46 @@ internal static class PullRequestBodyBuilder
                 sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  - … y {testReport.PreexistingFailures.Count - MaxNewTestsListed} más"));
             }
         }
+    }
 
-        sb.AppendLine();
-
-        // 5. Clasificación de riesgo (FR-18)
-        if (policy is not null)
+    private static void AppendPolicy(StringBuilder sb, PolicyResult policy)
+    {
+        sb.AppendLine($"- Clasificación: {InlineCode(policy.RiskClass.ToString())}");
+        if (policy.RiskClass == RiskClass.NeedsAttention)
         {
-            sb.AppendLine("## Clasificación de riesgo");
-            sb.AppendLine($"- Clasificación: {InlineCode(policy.RiskClass.ToString())}");
-            if (policy.RiskClass == RiskClass.NeedsAttention)
+            if (policy.Reasons is { Count: > 0 })
             {
-                if (policy.Reasons is { Count: > 0 })
+                sb.AppendLine("- Motivos:");
+                foreach (var reason in policy.Reasons)
                 {
-                    sb.AppendLine("- Motivos:");
-                    foreach (var reason in policy.Reasons)
-                    {
-                        sb.AppendLine($"  - {CollapseSingleLine(reason)}");
-                    }
-                }
-
-                if (policy.MatchedProtectedPaths is { Count: > 0 })
-                {
-                    sb.AppendLine("- Rutas protegidas implicadas:");
-                    foreach (var path in policy.MatchedProtectedPaths.Take(MaxProtectedPathsListed))
-                    {
-                        sb.AppendLine($"  - {InlineCode(CollapseSingleLine(path))}");
-                    }
-
-                    if (policy.MatchedProtectedPaths.Count > MaxProtectedPathsListed)
-                    {
-                        sb.AppendLine(string.Create(
-                            CultureInfo.InvariantCulture,
-                            $"  - … y {policy.MatchedProtectedPaths.Count - MaxProtectedPathsListed} ruta(s) más"));
-                    }
+                    sb.AppendLine($"  - {CollapseSingleLine(reason)}");
                 }
             }
-            else if (policy.RiskClass == RiskClass.Minor)
-            {
-                sb.AppendLine("- Cambio menor: sin rutas protegidas, dentro del umbral de diff y aprobado por unanimidad en la ronda 1.");
-            }
 
-            sb.AppendLine();
+            if (policy.MatchedProtectedPaths is { Count: > 0 })
+            {
+                sb.AppendLine("- Rutas protegidas implicadas:");
+                foreach (var path in policy.MatchedProtectedPaths.Take(MaxProtectedPathsListed))
+                {
+                    sb.AppendLine($"  - {InlineCode(CollapseSingleLine(path))}");
+                }
+
+                if (policy.MatchedProtectedPaths.Count > MaxProtectedPathsListed)
+                {
+                    sb.AppendLine(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"  - … y {policy.MatchedProtectedPaths.Count - MaxProtectedPathsListed} ruta(s) más"));
+                }
+            }
         }
+        else if (policy.RiskClass == RiskClass.Minor)
+        {
+            sb.AppendLine("- Cambio menor: sin rutas protegidas, dentro del umbral de diff y aprobado por unanimidad en la ronda 1.");
+        }
+    }
 
-        // 6. Coste
-        sb.AppendLine("## Coste");
+    private static void AppendCost(StringBuilder sb, RunCostSummary? cost, decimal? costUsd)
+    {
         if (cost is { IsEstimable: true, EstimatedCostUsd: { } usd })
         {
             sb.AppendLine(string.Create(
@@ -284,8 +363,105 @@ internal static class PullRequestBodyBuilder
         {
             sb.AppendLine("- Coste: no disponible");
         }
+    }
 
-        return redactor.Redact(sb.ToString().TrimEnd());
+    private static string TestsSummary(TestReport report)
+    {
+        var changed = report.NewTests.Count + report.FixedTests.Count;
+        if (!report.BuildSucceeded)
+        {
+            return "❌ no compila";
+        }
+
+        if (!report.TestsCounted)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"⚠️ sin recuento (decidido por el código de salida) · nuevas/arregladas: {changed}");
+        }
+
+        var head = report.FailedTests > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"❌ {report.PassedTests} pasan, {report.FailedTests} fallan")
+            : string.Create(CultureInfo.InvariantCulture, $"✅ {report.PassedTests} pasan");
+        return string.Create(CultureInfo.InvariantCulture, $"{head} · nuevas/arregladas: {changed}");
+    }
+
+    private static string? ReviewSummary(IReadOnlyList<RunVerdict> verdicts)
+    {
+        var latest = LatestRound(verdicts);
+        if (latest.Count == 0)
+        {
+            return null;
+        }
+
+        var approved = latest.Count(v => v.Decision == VerdictDecision.Approved);
+        var names = string.Join(", ", latest.Select(v => ReviewerLabel(v.Reviewer)));
+        return approved == latest.Count
+            ? string.Create(CultureInfo.InvariantCulture, $"✅ {approved}/{latest.Count} aprobada ({names})")
+            : string.Create(CultureInfo.InvariantCulture, $"⚠️ {approved}/{latest.Count} aprobada ({names})");
+    }
+
+    private static string? CostSummary(RunCostSummary? cost, decimal? costUsd, TimeSpan? elapsed)
+    {
+        var usd = cost is { IsEstimable: true, EstimatedCostUsd: { } estimated } ? estimated : cost is null ? costUsd : null;
+        var parts = new List<string>(2);
+        if (usd is { } value)
+        {
+            parts.Add(value > 0 && value < 0.01m ? "<0.01 $" : string.Create(CultureInfo.InvariantCulture, $"{value:F2} $"));
+        }
+
+        if (elapsed is { } time && time > TimeSpan.Zero)
+        {
+            parts.Add(time < TimeSpan.FromMinutes(1) ? "<1 min" : string.Create(CultureInfo.InvariantCulture, $"{(int)Math.Round(time.TotalMinutes)} min"));
+        }
+
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
+
+    /// <summary>Veredictos de la última ronda de cada revisor, en el orden en que aparecen.</summary>
+    private static List<RunVerdict> LatestRound(IReadOnlyList<RunVerdict> verdicts) =>
+        verdicts
+            .GroupBy(v => v.Reviewer)
+            .Select(g => g.OrderByDescending(v => v.Round).First())
+            .OrderBy(v => v.Reviewer)
+            .ToList();
+
+    private static bool IsMediumOrHigher(string? severity) =>
+        !string.Equals(severity?.Trim(), "low", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(severity?.Trim(), "info", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReviewerLabel(ReviewerKind reviewer) => reviewer switch
+    {
+        ReviewerKind.Security => "seguridad",
+        ReviewerKind.Quality => "calidad",
+        ReviewerKind.Tests => "tests",
+        _ => reviewer.ToString().ToLowerInvariant(),
+    };
+
+    private static string Location(ReviewFinding finding) =>
+        finding.Line is > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{finding.File}:{finding.Line.Value}")
+            : finding.File;
+
+    /// <summary>Las primeras <paramref name="count"/> frases de <paramref name="text"/>, en una línea y como mucho 300 caracteres.</summary>
+    private static string FirstSentences(string? text, int count)
+    {
+        var clean = CollapseSingleLine(text);
+        if (clean.Length == 0)
+        {
+            return "—";
+        }
+
+        var taken = 0;
+        var end = clean.Length;
+        for (var i = 0; i < clean.Length - 1; i++)
+        {
+            if (clean[i] is '.' or '!' or '?' && char.IsWhiteSpace(clean[i + 1]) && ++taken == count)
+            {
+                end = i + 1;
+                break;
+            }
+        }
+
+        return TextLimits.Truncate(clean[..end], MaxSummaryChars);
     }
 
     private static string InlineCode(string value)

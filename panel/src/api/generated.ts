@@ -54,6 +54,11 @@ export interface CiWatchOverviewResponse {
   permissionWarning: null | CiPermissionWarningResponse
 }
 
+export interface CleanupResponse {
+  count: number
+  dryRun: boolean
+}
+
 export interface CommitCheck {
   name: string
   state: CommitChecksState
@@ -590,6 +595,7 @@ export interface Spec {
   proposedChange: string
   acceptanceCriteria: string[]
   affectedFiles: string[]
+  summary?: string | null
 }
 
 export interface SubmitManualEventRequest {

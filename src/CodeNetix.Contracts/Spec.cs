@@ -10,12 +10,14 @@ namespace CodeNetix.Contracts;
 /// </summary>
 /// <param name="AcceptanceCriteria">De 1 a 20 criterios verificables, no vacíos.</param>
 /// <param name="AffectedFiles">De 0 a 50 rutas relativas a la raíz del repositorio, sin <c>..</c> ni rutas absolutas.</param>
+/// <param name="Summary">Historia 10.1: una frase de hasta <see cref="SpecRules.MaxSummaryLength"/> caracteres, en el idioma del repositorio; da el título de la PR. Opcional.</param>
 public sealed record Spec(
     string Problem,
     string ProbableCause,
     string ProposedChange,
     ImmutableArray<string> AcceptanceCriteria,
-    ImmutableArray<string> AffectedFiles);
+    ImmutableArray<string> AffectedFiles,
+    string? Summary = null);
 
 /// <summary>Esquema JSON (2020-12) de <see cref="Spec"/>: <c>schemas/spec.v1.json</c>, incrustado en Contracts.</summary>
 public static class SpecSchema
@@ -50,6 +52,9 @@ public static class SpecRules
 {
     public const int MaxAcceptanceCriteria = 20;
     public const int MaxAffectedFiles = 50;
+
+    /// <summary>Longitud máxima de <see cref="Spec.Summary"/>.</summary>
+    public const int MaxSummaryLength = 100;
 
     /// <summary>
     /// <c>null</c> si <paramref name="spec"/> es válida; si no, el primer error. El mensaje nunca cita los valores
@@ -98,6 +103,11 @@ public static class SpecRules
             {
                 return $"affectedFiles[{i}] no es una ruta relativa al repositorio (sin '..' ni rutas absolutas)";
             }
+        }
+
+        if (spec.Summary is { } summary && (summary.Length > MaxSummaryLength || summary.Any(char.IsControl)))
+        {
+            return $"summary debe tener como mucho {MaxSummaryLength} caracteres y una sola línea";
         }
 
         return null;

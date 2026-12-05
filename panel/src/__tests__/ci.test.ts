@@ -325,7 +325,7 @@ describe('Vista «CI» (CiWatchView)', () => {
     )
 
     expect(html).toContain(NO_WATCHED_REPOS_MESSAGE)
-    expect(html).toContain('>Activar en Mis repos</button>')
+    expect(html).toContain('>Elegir repos<svg')
     expect(html).not.toContain('Faltan permisos para leer GitHub Actions')
   })
 
@@ -400,9 +400,9 @@ describe('Vista «CI» (CiWatchView)', () => {
     for (const label of Object.values(CI_OUTCOME_LABELS)) {
       expect(html).toContain(label)
     }
-    expect(html.match(/>Ver ejecución en el Panel<\/button>/g)).toHaveLength(1)
+    expect(html.match(/>Ver ejecución<svg/g)).toHaveLength(1)
 
-    // Al pulsar «Ver ejecución en el Panel» abre esa Ejecución.
+    // Al pulsar «Ver ejecución» abre esa Ejecución.
     const onOpenRun = vi.fn()
     const card = CiFailureCard({ failure: overview.failures[0], onOpenRun })
     const buttons: Array<{ props: { onClick?: () => void; children?: unknown } }> = []

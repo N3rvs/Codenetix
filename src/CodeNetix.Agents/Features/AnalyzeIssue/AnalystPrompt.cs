@@ -23,7 +23,12 @@ internal static class AnalystPrompt
            - proposedChange: the code change that solves it;
            - acceptanceCriteria: 1 to 20 verifiable criteria;
            - affectedFiles: 0 to 50 files the change is expected to touch, as paths relative to the repository root
-             (preferably taken from the file list), never absolute and never containing "..".
+             (preferably taken from the file list), never absolute and never containing "..";
+           - summary (optional but recommended): ONE sentence of at most 100 characters, on a single line, in the
+             language the repository and the issue use, saying what the change does (it becomes the pull request
+             title, for example "Corrige el fallo del login con correos vacíos"). No prefix like "fix:", no trailing period.
+           Write problem and proposedChange so that their first sentence stands alone: the pull request shows only
+           that first sentence in its summary.
 
         2. The issue cannot be automated: {"outcome": "not_automatable", "category": <category>, "explanation": <text>}.
            Reject the issue only for one of these reasons, and use its category:

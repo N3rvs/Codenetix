@@ -12,6 +12,7 @@ import {
 } from '../api/client'
 import type { GitHubIssueResponse, GitHubRepositoryResponse } from '../api/generated'
 import { chooseReposUrl } from './GitHubConnection'
+import { Loading } from './StatusBadge'
 
 export const NO_REPOS_MESSAGE = 'La app no tiene repos todavía: elige cuáles puede usar.'
 export const NO_ISSUES_MESSAGE = 'Este repo no tiene issues abiertas.'
@@ -285,7 +286,7 @@ export function RepoIssuePicker({
   )
 
   if (repositories.kind === 'loading') {
-    return <p className="modal-description">Cargando tus repos…</p>
+    return <Loading label="Cargando tus repos…" inline />
   }
 
   if (repositories.kind === 'error') {
@@ -360,7 +361,7 @@ export function RepoIssuePicker({
       {selected && issues ? (
         <div className="issue-picker" aria-live="polite">
           <h3>Issues abiertas de {selected}</h3>
-          {issues.kind === 'loading' ? <p className="modal-description">Cargando issues…</p> : null}
+          {issues.kind === 'loading' ? <Loading label="Cargando issues…" inline /> : null}
           {issues.kind === 'error' ? (
             <div className="error-banner" role="alert">
               {issues.message}

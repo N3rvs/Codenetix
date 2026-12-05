@@ -1479,11 +1479,11 @@ internal sealed partial class RunOrchestrator(
 
         var runCost = await budgetLedger.GetRunCostAsync(run.Id, stoppingToken).ConfigureAwait(false);
         var title = ciFailure is not null
-            ? PullRequestBodyBuilder.BuildCiTitle(ciFailure, spec.Problem, log.Redactor, policyResult)
-            : PullRequestBodyBuilder.BuildTitle(issueNumber, spec.Problem, log.Redactor, policyResult);
+            ? PullRequestBodyBuilder.BuildCiTitle(ciFailure, spec.Problem, log.Redactor, policyResult, spec.Summary)
+            : PullRequestBodyBuilder.BuildTitle(issueNumber, spec.Problem, log.Redactor, policyResult, spec.Summary);
         var commitMessage = ciFailure is not null
-            ? PullRequestBodyBuilder.BuildCiCommitMessage(run.Id, ciFailure, spec.Problem, log.Redactor)
-            : PullRequestBodyBuilder.BuildCommitMessage(run.Id, issueNumber, spec.Problem, log.Redactor);
+            ? PullRequestBodyBuilder.BuildCiCommitMessage(run.Id, ciFailure, spec.Problem, log.Redactor, spec.Summary)
+            : PullRequestBodyBuilder.BuildCommitMessage(run.Id, issueNumber, spec.Problem, log.Redactor, spec.Summary);
         var body = PullRequestBodyBuilder.BuildBody(
             run.Id,
             run.EventId,
@@ -1497,7 +1497,8 @@ internal sealed partial class RunOrchestrator(
             policy: policyResult,
             cost: runCost,
             profile: profile,
-            ciFailure: ciFailure);
+            ciFailure: ciFailure,
+            elapsed: log.UtcNow - run.CreatedAt);
 
         var request = new PullRequestRequest(run.Id, owner, repo, run.BaseSha, title, body, commitMessage);
 
