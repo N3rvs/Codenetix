@@ -54,8 +54,9 @@ docker exec codenetix codenetix fix https://github.com/<owner>/<repo>/issues/<n�
 
 ### 3. Abrir el Panel en vivo
 
-Abre `http://127.0.0.1:5000` en tu navegador. Para iniciar sesión en el Panel (y autenticar llamadas a `/api`), obtén
-el token generado automáticamente en `/data/admin.token`:
+Abre `http://127.0.0.1:5000` en tu navegador.
+
+- **Primera vez (o scripts/CLI):** entra con el `admin-token` generado automáticamente en `/data/admin.token`:
 
 ```bash
 docker exec codenetix cat /data/admin.token
@@ -63,6 +64,21 @@ docker exec codenetix cat /data/admin.token
 
 Si prefieres definir un token fijo desde el arranque, pasa `-e CODENETIX__Host__AccessToken=<tu-token-seguro>` al
 comando `docker run`.
+
+- **Entrar con GitHub:** una vez conectada la GitHub App desde **Configuración**, la pantalla de acceso muestra el botón
+  **Entrar con GitHub**. La persona que conectó la app queda como propietaria.
+- **Dar acceso a otras personas:** abre el menú **⋯ → Configuración → Quién puede entrar**. Solo la propietaria (o
+  quien use el `admin-token`) puede añadir logins de GitHub permitidos o indicar una organización cuyos miembros puedan
+  entrar. Las sesiones duran 12 horas en una cookie `HttpOnly` firmada y se cierran desde **⋯ → Cerrar sesión**.
+- **Si la GitHub App es de una organización:** una organización no puede iniciar sesión, así que no se toma como
+  propietaria. Entra con el `admin-token` y escribe tu usuario en **Configuración → Quién puede entrar → Propietaria**.
+- **Añadir la Callback URL a una App ya creada:** las Apps nuevas la llevan ya. Si al entrar ves «Tu GitHub App no tiene
+  registrada la dirección de vuelta», ve a GitHub → *Settings → Developer settings → GitHub Apps → tu App* y añade como
+  **Callback URL** `<origen del Panel>/api/auth/github/callback` (la ventana de conexión de GitHub la muestra con un botón
+  para copiarla).
+- **Permiso Members para «miembros de la organización»:** en la misma App, *Permissions & events → Organization
+  permissions → Members: Read-only*, y acepta el cambio en la instalación de esa organización. Sin él, solo entran las
+  personas de la lista.
 
 ### Construcción en local (opcional)
 

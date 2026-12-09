@@ -41,6 +41,7 @@ public static class GitHubServiceCollectionExtensions
         services.TryAddSingleton<GitHubAppConnection>();
         services.TryAddSingleton<IGitHubAppSetup>(sp => sp.GetRequiredService<GitHubAppConnection>());
         services.TryAddSingleton<IGitHubRepositoryBrowser>(sp => sp.GetRequiredService<GitHubAppConnection>());
+        services.TryAddSingleton<IGitHubUserAuth, GitHubUserAuth>();
         services.TryAddSingleton<GitSafetyGuard>();
         services.TryAddSingleton<IGitHubIdentity, GitHubIdentity>();
         services.TryAddSingleton<IRepositoryPermissions, RepositoryPermissions>();

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CodeNetix.Contracts;
 using CodeNetix.GitHub;
+using CodeNetix.Host.Access;
 using CodeNetix.Host.Secrets;
 using Microsoft.Extensions.Options;
 
@@ -50,6 +51,7 @@ internal sealed partial class GitHubConnectionService(
     IGitHubRepositoryBrowser browser,
     IConfiguration configuration,
     IOptions<GitHubOptions> gitHubOptions,
+    PanelAccessPolicyStore accessPolicyStore,
     TimeProvider time,
     ILogger<GitHubConnectionService> logger)
 {
@@ -112,10 +114,14 @@ internal sealed partial class GitHubConnectionService(
             ["description"] = "CodeNetix: convierte issues en pull requests revisadas. App propia de esta instancia.",
             ["redirect_url"] = normalizedOrigin + CallbackRoute,
             ["setup_url"] = normalizedOrigin + InstalledRoute,
+            // «Entrar con GitHub» (10.6): GitHub exige que el redirect_uri de OAuth esté registrado como Callback URL.
+            ["callback_urls"] = new[] { normalizedOrigin + Features.Auth.AuthEndpoint.GitHubCallbackRoute },
+            ["request_oauth_on_install"] = false,
             ["setup_on_update"] = true,
             ["public"] = false,
             ["default_permissions"] = new Dictionary<string, string>
             {
+                ["members"] = "read", // Permiso de organización: comprobar la pertenencia al entrar con GitHub.
                 ["contents"] = "write",
                 ["issues"] = "write",
                 ["pull_requests"] = "write",
@@ -176,6 +182,12 @@ internal sealed partial class GitHubConnectionService(
         }
 
         setup.ResetCaches();
+        // Si la app es de una organización, esa cuenta no es una persona: no se fija como propietaria.
+        if (!PanelAccessPolicyStore.IsOrganizationOwner(app.OwnerType))
+        {
+            accessPolicyStore.SetOwner(app.OwnerLogin);
+        }
+
         LogConnected(app.Slug, app.OwnerLogin);
         return InstallUrlOf(app);
     }

@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:5000/"
+      "url": "http://localhost/"
     }
   ],
   "paths": {
@@ -919,6 +919,182 @@
         }
       }
     },
+    "/api/auth/session": {
+      "get": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "GetAuthSession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/github/login": {
+      "get": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "StartGitHubLogin",
+        "responses": {
+          "302": {
+            "description": "Found"
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/github/callback": {
+      "get": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "GitHubAuthCallback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Found"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "Logout",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/api/auth/access": {
+      "get": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "GetAccessPolicy",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPolicyResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "UpdateAccessPolicy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UpdateAccessPolicyRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPolicyResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ci": {
       "get": {
         "tags": [
@@ -1197,6 +1373,114 @@
   },
   "components": {
     "schemas": {
+      "AccessPolicyResponse": {
+        "required": [
+          "ownerLogin",
+          "allowedUsers",
+          "allowedOrganization",
+          "canEdit"
+        ],
+        "type": "object",
+        "properties": {
+          "ownerLogin": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowedUsers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowedOrganization": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "canEdit": {
+            "type": "boolean"
+          },
+          "canEditOwner": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "AuthSessionResponse": {
+        "required": [
+          "authenticated",
+          "method",
+          "gitHubConnected",
+          "ownerLogin",
+          "user",
+          "csrfToken"
+        ],
+        "type": "object",
+        "properties": {
+          "authenticated": {
+            "type": "boolean"
+          },
+          "method": {
+            "type": "string"
+          },
+          "gitHubConnected": {
+            "type": "boolean"
+          },
+          "ownerLogin": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "user": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AuthUserResponse"
+              }
+            ]
+          },
+          "csrfToken": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "AuthUserResponse": {
+        "required": [
+          "login",
+          "id",
+          "avatarUrl",
+          "isOwner"
+        ],
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "isOwner": {
+            "type": "boolean"
+          }
+        }
+      },
       "CancelRunResponse": {
         "required": [
           "runId",
@@ -4138,6 +4422,33 @@
           null
         ]
       },
+      "UpdateAccessPolicyRequest": {
+        "required": [
+          "allowedUsers",
+          "allowedOrganization"
+        ],
+        "type": "object",
+        "properties": {
+          "allowedUsers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowedOrganization": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ownerLogin": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "UpdateSecretsRequest": {
         "required": [
           "gitHubToken",
@@ -4208,6 +4519,9 @@
     },
     {
       "name": "ConnectGitHubEndpoint"
+    },
+    {
+      "name": "AuthEndpoint"
     },
     {
       "name": "WatchCiEndpoint"

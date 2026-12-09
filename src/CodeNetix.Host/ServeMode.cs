@@ -1,6 +1,7 @@
 using CodeNetix.Contracts;
 using CodeNetix.Host.Access;
 using CodeNetix.Host.Configuration;
+using CodeNetix.Host.Features.Auth;
 using CodeNetix.Host.Features.CancelRun;
 using CodeNetix.Host.Features.CleanHistory;
 using CodeNetix.Host.Features.ConfigureSecrets;
@@ -16,7 +17,9 @@ using CodeNetix.Host.Features.SubmitManualEvent;
 using CodeNetix.Host.Features.WatchCi;
 using CodeNetix.Host.Hubs;
 using CodeNetix.Host.Secrets;
+using CodeNetix.Persistence;
 using CodeNetix.Sandbox.Gateway;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace CodeNetix.Host;
 
@@ -60,6 +63,16 @@ internal static class ServeMode
 
         // Vigilancia de CI y despliegues (historia 9.4): sondeo con ETag cada 5 min sobre los repositorios marcados en el Panel.
         builder.AddCiWatchPolling();
+
+        builder.Services.AddSingleton<PanelAccessPolicyStore>();
+        builder.Services.AddSingleton<GitHubSessionService>();
+        var dataProtection = builder.Services.AddDataProtection()
+            .SetApplicationName("CodeNetix");
+        var dataDir = builder.Configuration["CODENETIX:Persistence:DataDirectory"]
+            ?? builder.Configuration["Persistence:DataDirectory"];
+        // Mismo criterio de ruta que PanelAccessPolicyStore: sin configuración, el directorio de datos por defecto.
+        var keysRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(dataDir) ? PersistenceOptions.DefaultDataDirectory : dataDir);
+        dataProtection.PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(keysRoot, "keys")));
 
         builder.Services.AddSingleton<IRunEventPublisher, RunsHubEventPublisher>();
         builder.Services.AddSignalR();
@@ -122,6 +135,7 @@ internal static class ServeMode
         app.MapCancelRun();
         app.MapConfigureSecrets();
         app.MapConnectGitHub();
+        app.MapAuthEndpoints();
         app.MapWatchCi();
         app.MapCleanHistory();
         app.MapHub<RunsHub>(RunsHub.Route);

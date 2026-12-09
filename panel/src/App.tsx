@@ -11,7 +11,11 @@ import {
 import {
   cancelRun,
   clearStoredToken,
+  COOKIE_SESSION_TOKEN,
+  readCsrfCookie,
+  describeAuthReturn,
   describeGitHubReturn,
+  fetchAuthSession,
   fetchHealth,
   fetchRunDetail,
   fetchRunEvents,
@@ -19,14 +23,15 @@ import {
   isRunCancellable,
   isSafeHttpUrl,
   loadStoredToken,
+  logoutSession,
   mergeRunEvents,
-  saveStoredToken,
+  stripAuthReturnParams,
   stripGitHubReturnParams,
   UnauthorizedError,
   type GitHubReturnNotice,
   type HealthInfo,
 } from './api/client'
-import type { RunEvent, RunSummary } from './api/generated'
+import type { AuthUserResponse, RunEvent, RunSummary } from './api/generated'
 import {
   buildPipelineGraph,
   deriveCurrentState,
@@ -35,7 +40,7 @@ import {
 } from './graph/buildPipelineGraph'
 import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, type IconName } from './components/StatusBadge'
 import { BrandMark } from './components/BrandMark'
-import { SecretInput, validateAdminToken } from './components/FormFields'
+import { LoginScreen } from './components/LoginScreen'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
 import { CiWatchView } from './components/CiWatchView'
@@ -175,136 +180,16 @@ function formatTime(iso: string): string {
   return date.toLocaleTimeString('es-ES', { hour12: false })
 }
 
-function TokenGate({
-  notice,
-  diagnosticReasons,
-  onAuthenticated,
-}: {
-  notice: string | null
-  /** En modo diagnóstico: qué falta (el admin-token da paso a la pantalla de configuración). */
-  diagnosticReasons?: readonly string[]
-  onAuthenticated: (token: string, initialRuns: RunSummary[]) => void
-}) {
-  const [input, setInput] = useState('')
-  const [fieldError, setFieldError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(notice)
-
-  useEffect(() => {
-    setError(notice)
-  }, [notice])
-
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (submitting) {
-      return
-    }
-    const validationError = validateAdminToken(input)
-    if (validationError) {
-      setFieldError(validationError)
-      return
-    }
-    const trimmed = input.trim()
-
-    setSubmitting(true)
-    setFieldError(null)
-    setError(null)
-    try {
-      const runs = await fetchRuns(trimmed)
-      saveStoredToken(trimmed)
-      onAuthenticated(trimmed, runs)
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        setError(err.message)
-      } else {
-        setError(err instanceof Error ? err.message : 'No se pudo validar el token.')
-      }
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <main className="status-screen">
-      <section className="status-card">
-        {diagnosticReasons ? (
-          <>
-            <div className="status-brand">
-              <BrandMark size={36} />
-              CodeNetix
-            </div>
-            <h1>Falta configurar CodeNetix</h1>
-            <p>Está en marcha, pero no trabajará hasta que completes esto:</p>
-            <ul>
-              {diagnosticReasons.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-            <p>Para pegar tus claves aquí, entra con el <code>admin-token</code>.</p>
-            <details className="fold">
-              <summary>¿Dónde está el token?</summary>
-              <p>
-                En <code>/data/admin.token</code>: <code>docker exec codenetix cat /data/admin.token</code>
-              </p>
-            </details>
-          </>
-        ) : (
-          <>
-            <div className="status-brand">
-              <BrandMark size={36} />
-              CodeNetix
-            </div>
-            <h1>Entra al Panel</h1>
-            <p>Pega el <code>admin-token</code> de esta instancia. Se guarda solo en tu navegador.</p>
-            <details className="fold">
-              <summary>¿Dónde está el token?</summary>
-              <p>
-                En <code>/data/admin.token</code> o en <code>CODENETIX__Host__AccessToken</code>.
-              </p>
-            </details>
-          </>
-        )}
-        <form className="token-form" onSubmit={handleSubmit} noValidate>
-          <SecretInput
-            id="admin-token-input"
-            label="admin-token"
-            required
-            autoComplete="current-password"
-            placeholder="cnx_..."
-            value={input}
-            error={fieldError}
-            onValueChange={(value) => {
-              setInput(value)
-              if (fieldError) {
-                setFieldError(validateAdminToken(value))
-              }
-            }}
-            onBlur={() => setFieldError(validateAdminToken(input))}
-            disabled={submitting}
-          />
-          {error ? (
-            <div className="error-banner" role="alert">
-              {error}
-            </div>
-          ) : null}
-          <button type="submit" className="btn btn-primary" disabled={submitting} aria-busy={submitting || undefined}>
-            {submitting ? <Icon name="spinner" /> : null}
-            {submitting ? 'Comprobando…' : 'Entrar'}
-          </button>
-        </form>
-      </section>
-    </main>
-  )
-}
-
-/** Menú «Más»: lo poco habitual (configuración, tema, cambiar de token) fuera de la vista principal. */
+/** Menú «Más»: lo poco habitual (configuración, tema, cerrar sesión) fuera de la vista principal. */
 function MoreMenu({
   theme,
+  hasGitHubSession,
   onToggleTheme,
   onSettings,
   onChangeToken,
 }: {
   theme: ThemeMode
+  hasGitHubSession: boolean
   onToggleTheme: () => void
   onSettings: () => void
   onChangeToken: () => void
@@ -374,7 +259,7 @@ function MoreMenu({
               onChangeToken()
             }}
           >
-            Cambiar token
+            {hasGitHubSession ? 'Cerrar sesión' : 'Cambiar token'}
           </button>
         </div>
       ) : null}
@@ -384,11 +269,13 @@ function MoreMenu({
 
 function LivePanel({
   token,
+  authUser,
   initialRuns,
   onLogout,
   onHealthChange,
 }: {
   token: string
+  authUser: AuthUserResponse | null
   initialRuns: RunSummary[] | null
   onLogout: (reason?: string) => void
   /** Tras guardar claves desde «Configuración»: el estado de salud que devuelve el servidor. */
@@ -743,10 +630,18 @@ function LivePanel({
     }
 
     let cancelled = false
-    const connection = new HubConnectionBuilder()
-      .withUrl('/hubs/runs', {
-        accessTokenFactory: () => token,
-      })
+    const builder = new HubConnectionBuilder()
+    const connection = (
+      token === COOKIE_SESSION_TOKEN
+        ? builder.withUrl('/hubs/runs', {
+            // El negotiate es un POST: en modo cookie lleva el token anti-CSRF.
+            headers: ((): Record<string, string> => {
+              const csrf = readCsrfCookie()
+              return csrf ? { 'X-CSRF-Token': csrf } : {}
+            })(),
+          })
+        :builder.withUrl('/hubs/runs', { accessTokenFactory: () => token })
+    )
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build()
@@ -1006,6 +901,14 @@ function LivePanel({
           </nav>
         </div>
         <div className="topbar-right">
+          {authUser ? (
+            <span className="user-chip" title={`Conectado como @${authUser.login}`}>
+              {isSafeHttpUrl(authUser.avatarUrl) ? (
+                <img className="user-avatar" src={authUser.avatarUrl} alt="" />
+              ) : null}
+              <span>@{authUser.login}</span>
+            </span>
+          ) : null}
           <button
             type="button"
             className="btn btn-primary"
@@ -1016,6 +919,7 @@ function LivePanel({
           </button>
           <MoreMenu
             theme={effectiveTheme}
+            hasGitHubSession={authUser !== null}
             onToggleTheme={handleToggleTheme}
             onSettings={() => setSettingsOpen(true)}
             onChangeToken={() => onLogout()}
@@ -1330,14 +1234,24 @@ function readGitHubReturn(): GitHubReturnNotice | null {
   }
 }
 
+function readInitialAuthNotice(): string | null {
+  try {
+    return describeAuthReturn(window.location.search)
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
   const [githubNotice, setGitHubNotice] = useState<GitHubReturnNotice | null>(readGitHubReturn)
+  const [authNotice] = useState<string | null>(readInitialAuthNotice)
 
   // Se muestra una vez y se limpia la URL (recargar no repite el aviso).
   useEffect(() => {
-    if (!githubNotice) return
+    if (!githubNotice && !authNotice) return
     try {
-      window.history.replaceState(window.history.state, '', stripGitHubReturnParams(window.location.href))
+      const cleaned = stripAuthReturnParams(stripGitHubReturnParams(window.location.href))
+      window.history.replaceState(window.history.state, '', cleaned)
     } catch {
       // Sin History API: el aviso se muestra igualmente.
     }
@@ -1349,16 +1263,19 @@ export default function App() {
   return (
     <>
       {notice}
-      <AppContent />
+      <AppContent initialAuthNotice={authNotice} />
     </>
   )
 }
 
-function AppContent() {
+function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null }) {
   const [healthState, setHealthState] = useState<HealthViewState>({ kind: 'loading' })
   const [token, setToken] = useState<string | null>(() => loadStoredToken())
+  const [authUser, setAuthUser] = useState<AuthUserResponse | null>(null)
+  const [githubConnected, setGithubConnected] = useState(false)
+  const [sessionChecked, setSessionChecked] = useState(false)
   const [initialRuns, setInitialRuns] = useState<RunSummary[] | null>(null)
-  const [logoutReason, setLogoutReason] = useState<string | null>(null)
+  const [logoutReason, setLogoutReason] = useState<string | null>(initialAuthNotice)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1366,8 +1283,20 @@ function AppContent() {
 
     const load = async () => {
       try {
-        const health = await fetchHealth(controller.signal)
+        const [health, session] = await Promise.all([
+          fetchHealth(controller.signal),
+          fetchAuthSession(controller.signal).catch(() => null),
+        ])
+        if (controller.signal.aborted) return
         setHealthState({ kind: 'health', health })
+        if (session) {
+          setGithubConnected(session.gitHubConnected)
+          if (session.authenticated && session.method === 'github' && session.user) {
+            setAuthUser(session.user)
+            setToken(COOKIE_SESSION_TOKEN)
+          }
+        }
+        setSessionChecked(true)
         if (health.status === 'Starting') {
           timer = setTimeout(load, retryDelayMs)
         }
@@ -1387,23 +1316,31 @@ function AppContent() {
 
   const handleAuthenticated = useCallback((validatedToken: string, loadedRuns: RunSummary[]) => {
     setLogoutReason(null)
+    setAuthUser(null)
     setInitialRuns(loadedRuns)
     setToken(validatedToken)
   }, [])
 
-  const handleLogout = useCallback((reason?: string) => {
-    clearStoredToken()
-    setInitialRuns(null)
-    setLogoutReason(reason ?? null)
-    setToken(null)
-  }, [])
+  const handleLogout = useCallback(
+    (reason?: string) => {
+      if (token === COOKIE_SESSION_TOKEN) {
+        void logoutSession(token)
+      }
+      clearStoredToken()
+      setAuthUser(null)
+      setInitialRuns(null)
+      setLogoutReason(reason ?? null)
+      setToken(null)
+    },
+    [token],
+  )
 
   // Guardar claves desde el Panel (historia 8.1) cambia la salud sin reiniciar: Diagnostic → Ready abre el Panel en vivo.
   const handleHealthChange = useCallback((health: HealthInfo) => {
     setHealthState({ kind: 'health', health })
   }, [])
 
-  if (healthState.kind === 'loading') {
+  if (healthState.kind === 'loading' || (!sessionChecked && !token)) {
     return (
       <main className="status-screen">
         <section className="status-card">
@@ -1438,11 +1375,15 @@ function AppContent() {
   }
 
   if (health.status === 'Diagnostic') {
-    // Primero el admin-token. Después, si falta una clave que se puede pegar aquí (keysMissing y algún campo editable),
-    // la pantalla de configuración; si no, SecretsSettings muestra la guía de siempre ("define las variables y reinicia").
+    // Primero entrar (GitHub o admin-token). Después, si falta una clave que se puede pegar aquí, configuración.
     if (!token) {
       return (
-        <TokenGate notice={logoutReason} diagnosticReasons={health.reasons} onAuthenticated={handleAuthenticated} />
+        <LoginScreen
+          notice={logoutReason}
+          githubConnected={githubConnected}
+          diagnosticReasons={health.reasons}
+          onAuthenticated={handleAuthenticated}
+        />
       )
     }
 
@@ -1457,10 +1398,22 @@ function AppContent() {
   }
 
   if (!token) {
-    return <TokenGate notice={logoutReason} onAuthenticated={handleAuthenticated} />
+    return (
+      <LoginScreen
+        notice={logoutReason}
+        githubConnected={githubConnected}
+        onAuthenticated={handleAuthenticated}
+      />
+    )
   }
 
   return (
-    <LivePanel token={token} initialRuns={initialRuns} onLogout={handleLogout} onHealthChange={handleHealthChange} />
+    <LivePanel
+      token={token}
+      authUser={authUser}
+      initialRuns={initialRuns}
+      onLogout={handleLogout}
+      onHealthChange={handleHealthChange}
+    />
   )
 }

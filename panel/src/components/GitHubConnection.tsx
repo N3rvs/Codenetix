@@ -3,6 +3,7 @@ import {
   createGitHubAppManifest,
   disconnectGitHubApp,
   fetchGitHubConnection,
+  gitHubCallbackUrl,
   isSafeHttpUrl,
   submitManifestForm,
   UnauthorizedError,
@@ -62,6 +63,35 @@ function describeInstallation(installation: GitHubInstallationResponse): string 
   const kind = installation.accountType === 'Organization' ? 'organización' : 'cuenta'
   const scope = installation.allRepositories ? 'todos los repos' : 'los repos elegidos'
   return `${installation.account} (${kind}): ${scope}${installation.suspended ? ' — suspendida' : ''}`
+}
+
+/** Paso para habilitar «Entrar con GitHub»: la Callback URL que debe tener registrada la GitHub App, con botón copiar. */
+export function CallbackUrlHelp({ origin }: { origin: string }) {
+  const url = gitHubCallbackUrl(origin)
+  const [copied, setCopied] = useState(false)
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <div className="secret-help" id="github-callback-help">
+      <p>
+        Para habilitar «Entrar con GitHub», en GitHub → Settings → Developer settings → GitHub Apps → tu App, añade como{' '}
+        <strong>Callback URL</strong>:
+      </p>
+      <p>
+        <code>{url}</code>{' '}
+        <button type="button" className="btn btn-sm" onClick={() => void handleCopy()}>
+          {copied ? 'Copiada' : 'Copiar'}
+        </button>
+      </p>
+      <p>Para «miembros de la organización», la app también necesita el permiso Members (lectura).</p>
+    </div>
+  )
 }
 
 export interface GitHubConnectionProps {
@@ -279,6 +309,7 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
               ) : null}
             </div>
           ) : null}
+          <CallbackUrlHelp origin={typeof window !== 'undefined' ? window.location.origin : ''} />
           <div className="modal-actions">
             {reposUrl ? (
               <a className="btn btn-primary" href={reposUrl}>

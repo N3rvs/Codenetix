@@ -32,6 +32,13 @@ internal sealed partial class FakeGitHub : IAsyncDisposable
             {
                 Record(context, "user");
                 await DelayAsync(context);
+                var authorization = context.Request.Headers.Authorization.ToString();
+                if (authorization.StartsWith("Bearer ", StringComparison.Ordinal)
+                    && _oauthTokens.TryGetValue(authorization["Bearer ".Length..], out var oauthUser))
+                {
+                    return Results.Json(new { id = oauthUser.Id, login = oauthUser.Login, avatar_url = oauthUser.AvatarUrl });
+                }
+
                 if (UserStatus == StatusCodes.Status200OK)
                 {
                     if (OAuthScopes is { } scopes)

@@ -63,6 +63,18 @@ internal sealed partial class FakeGitHub
     /// <summary>Tokens revocados antes de tiempo: <c>GET /repos/{owner}/{repo}</c> con ellos responde 401.</summary>
     public ConcurrentDictionary<string, bool> RevokedTokens { get; } = new(StringComparer.Ordinal);
 
+    /// <summary><c>Orgs</c>: membresía activa; <c>PendingOrgs</c>: invitación aún sin aceptar (state "pending").</summary>
+    public sealed record FakeOAuthUser(long Id, string Login, string AvatarUrl, IReadOnlyList<string>? Orgs = null, IReadOnlyList<string>? PendingOrgs = null);
+
+    /// <summary>Dueña de la app que devuelve la conversión del manifest (login y tipo de cuenta).</summary>
+    public string AppOwnerLogin { get; set; } = "octocat";
+
+    public string AppOwnerType { get; set; } = "User";
+
+    public ConcurrentDictionary<string, FakeOAuthUser> OAuthCodes { get; } = new(StringComparer.Ordinal);
+
+    private readonly ConcurrentDictionary<string, FakeOAuthUser> _oauthTokens = new(StringComparer.Ordinal);
+
     internal sealed record FakeInstallation(string Account, string Type, IReadOnlyList<string> Repositories, bool All = false);
 
     private void MapAppEndpoints()
@@ -83,7 +95,7 @@ internal sealed partial class FakeGitHub
                         id = AppId,
                         slug = AppSlug,
                         node_id = "MDM6QXBwNTk=",
-                        owner = new { login = "octocat", id = 1, type = "User" },
+                        owner = new { login = AppOwnerLogin, id = 1, type = AppOwnerType },
                         name = "CodeNetix-test1a",
                         description = "CodeNetix",
                         external_url = "https://github.com/N3rvs/Codenetix",
@@ -211,6 +223,46 @@ internal sealed partial class FakeGitHub
                 }
 
                 return Results.Json(RepositoryJson(owner, repo));
+            });
+
+            _app.MapPost(prefix + "/login/oauth/access_token", async (HttpContext context) =>
+            {
+                Record(context, "oauth-access-token");
+                using var doc = await JsonDocument.ParseAsync(context.Request.Body);
+                var root = doc.RootElement;
+                var clientSecret = root.TryGetProperty("client_secret", out var cs) ? cs.GetString() : null;
+                var code = root.TryGetProperty("code", out var c) ? c.GetString() : null;
+                if (clientSecret != AppClientSecret || string.IsNullOrWhiteSpace(code) || !OAuthCodes.TryRemove(code, out var user))
+                {
+                    return Results.Json(new { error = "bad_verification_code" });
+                }
+
+                var token = "ghu_" + Guid.NewGuid().ToString("N");
+                _oauthTokens[token] = user;
+                return Results.Json(new { access_token = token, token_type = "bearer", scope = "read:org" });
+            });
+
+            _app.MapGet(prefix + "/user/memberships/orgs/{org}", (HttpContext context, string org) =>
+            {
+                Record(context, "oauth-user-membership:" + org);
+                var authorization = context.Request.Headers.Authorization.ToString();
+                if (!authorization.StartsWith("Bearer ", StringComparison.Ordinal)
+                    || !_oauthTokens.TryGetValue(authorization["Bearer ".Length..], out var user))
+                {
+                    return Results.Json(new { message = "Bad credentials" }, statusCode: StatusCodes.Status401Unauthorized);
+                }
+
+                if ((user.Orgs ?? []).Contains(org, StringComparer.OrdinalIgnoreCase))
+                {
+                    return Results.Json(new { state = "active", role = "member", organization = new { login = org } });
+                }
+
+                if ((user.PendingOrgs ?? []).Contains(org, StringComparer.OrdinalIgnoreCase))
+                {
+                    return Results.Json(new { state = "pending", role = "member", organization = new { login = org } });
+                }
+
+                return Results.Json(new { message = "Not Found" }, statusCode: StatusCodes.Status404NotFound);
             });
         }
     }

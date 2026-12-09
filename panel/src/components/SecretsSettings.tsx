@@ -13,6 +13,7 @@ import type {
   SecretsSettingsResponse,
   UpdateSecretsRequest,
 } from '../api/generated'
+import { AccessSettings } from './AccessSettings'
 import { GitHubConnection } from './GitHubConnection'
 import { SecretInput, useModalFocus, validateSecretDraft } from './FormFields'
 import { Icon, Loading, StatusBadge } from './StatusBadge'
@@ -548,6 +549,7 @@ export function SecretsSettings({
           Conecta GitHub y cambia o renueva las keys de los Proveedores. {ROTATION_NOTICE}
         </p>
         <GitHubConnection token={token} onLogout={onLogout} onChanged={handleGitHubChanged} />
+        <AccessSettings token={token} onLogout={onLogout} />
         {form}
       </div>
     </div>
