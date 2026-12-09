@@ -15,6 +15,8 @@ export type IconName =
   | 'arrow'
   | 'refresh'
   | 'plus'
+  | 'sun'
+  | 'moon'
 
 const PATHS: Record<Exclude<IconName, 'spinner'>, ReactNode> = {
   check: <path d="M3.5 8.5l3 3 6-7" />,
@@ -54,6 +56,13 @@ const PATHS: Record<Exclude<IconName, 'spinner'>, ReactNode> = {
   arrow: <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" />,
   refresh: <path d="M13 8a5 5 0 10-1.6 3.7M13 3.5V8H8.5" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
+  sun: (
+    <>
+      <circle cx="8" cy="8" r="3" />
+      <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
+    </>
+  ),
+  moon: <path d="M12.8 9.9A5.2 5.2 0 016.1 3.2a5.5 5.5 0 106.7 6.7z" />,
 }
 
 export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {

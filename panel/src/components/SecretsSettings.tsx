@@ -14,7 +14,7 @@ import type {
   UpdateSecretsRequest,
 } from '../api/generated'
 import { GitHubConnection } from './GitHubConnection'
-import { Loading } from './StatusBadge'
+import { Loading, StatusBadge } from './StatusBadge'
 
 /** Enlaces de ayuda (se abren en otra pestaña, sin `opener`). */
 export const SECRET_HELP_LINKS = {
@@ -346,9 +346,11 @@ export function SecretsSettings({
           <fieldset key={secret.id} className="secret-field" disabled={saving}>
             <div className="secret-field-head">
               <label htmlFor={inputId}>{copy.label}</label>
-              <span className={secret.configured ? 'pill pill-live' : 'pill'}>
-                {secret.configured ? 'Configurada' : 'Pendiente'}
-              </span>
+              <StatusBadge
+                tone={secret.configured ? 'success' : 'neutral'}
+                icon={secret.configured ? 'check' : 'clock'}
+                label={secret.configured ? 'Configurada' : 'Pendiente'}
+              />
             </div>
             <p className="secret-help">{copy.help}</p>
             <input
@@ -464,9 +466,11 @@ export function SecretsSettings({
         <section className="status-card status-card-wide" aria-labelledby="secrets-setup-title">
           <div className="secret-field-head">
             <h1 id="secrets-setup-title">Configura CodeNetix</h1>
-            <span className={settings?.status === 'Ready' ? 'pill pill-live' : 'pill pill-reconnecting'}>
-              {settings?.status === 'Ready' ? 'Listo' : 'Modo diagnóstico'}
-            </span>
+            <StatusBadge
+              tone={settings?.status === 'Ready' ? 'success' : 'warning'}
+              icon={settings?.status === 'Ready' ? 'check' : 'alert'}
+              label={settings?.status === 'Ready' ? 'Listo' : 'Modo diagnóstico'}
+            />
           </div>
           <p>
             CodeNetix está en marcha, pero necesita acceso a GitHub y una key de IA para trabajar. Conecta GitHub con un

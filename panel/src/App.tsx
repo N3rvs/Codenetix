@@ -34,6 +34,7 @@ import {
   type PipelineFlowNode,
 } from './graph/buildPipelineGraph'
 import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, type IconName } from './components/StatusBadge'
+import { BrandMark } from './components/BrandMark'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
 import { CiWatchView } from './components/CiWatchView'
@@ -41,6 +42,14 @@ import { RunHistoryView } from './components/RunHistoryView'
 import { healthFromSettings, SecretsSettings } from './components/SecretsSettings'
 import { formatCostDisplay, formatShortDateTime, getRunOrigin, RUN_ORIGIN_LABELS } from './history/runMetrics'
 import { selectDefaultNodeId, type TerminalScopeMode } from './terminal/stageOutput'
+import {
+  applyTheme,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  type ThemeMode,
+  type ThemePreference,
+} from './theme'
 
 const exampleCommand = 'docker exec codenetix codenetix fix <url-de-issue>'
 const STAGE_ICONS: Record<string, IconName> = {
@@ -88,7 +97,7 @@ function StageNode({ data }: NodeProps<PipelineFlowNode>) {
       className={`stage-node stage-node--${data.status}${data.selected ? ' stage-node--selected' : ''}`}
       data-selected={data.selected ? 'true' : 'false'}
     >
-      <Handle type="target" position={Position.Left} style={{ background: '#475569' }} />
+      <Handle type="target" position={Position.Left} style={{ background: 'var(--border-strong)' }} />
       <div className="stage-node-head">
         <span className="stage-node-title">
           <Icon name={STAGE_ICONS[data.status] ?? 'clock'} size={13} />
@@ -97,7 +106,7 @@ function StageNode({ data }: NodeProps<PipelineFlowNode>) {
         {data.badge ? <span className="stage-node-badge">{data.badge}</span> : null}
       </div>
       {data.subtitle ? <div className="stage-node-subtitle">{data.subtitle}</div> : null}
-      <Handle type="source" position={Position.Right} style={{ background: '#475569' }} />
+      <Handle type="source" position={Position.Right} style={{ background: 'var(--border-strong)' }} />
     </div>
   )
 }
@@ -214,7 +223,7 @@ function TokenGate({
         {diagnosticReasons ? (
           <>
             <div className="status-brand">
-              <span className="brand-mark" aria-hidden="true" />
+              <BrandMark size={36} />
               CodeNetix
             </div>
             <h1>Falta configurar CodeNetix</h1>
@@ -235,7 +244,7 @@ function TokenGate({
         ) : (
           <>
             <div className="status-brand">
-              <span className="brand-mark" aria-hidden="true" />
+              <BrandMark size={36} />
               CodeNetix
             </div>
             <h1>Entra al Panel</h1>
@@ -273,8 +282,18 @@ function TokenGate({
   )
 }
 
-/** Menú «Más»: lo poco habitual (configuración, cambiar de token) fuera de la vista principal. */
-function MoreMenu({ onSettings, onChangeToken }: { onSettings: () => void; onChangeToken: () => void }) {
+/** Menú «Más»: lo poco habitual (configuración, tema, cambiar de token) fuera de la vista principal. */
+function MoreMenu({
+  theme,
+  onToggleTheme,
+  onSettings,
+  onChangeToken,
+}: {
+  theme: ThemeMode
+  onToggleTheme: () => void
+  onSettings: () => void
+  onChangeToken: () => void
+}) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
@@ -325,6 +344,18 @@ function MoreMenu({ onSettings, onChangeToken }: { onSettings: () => void; onCha
             className="menu-item"
             onClick={() => {
               setOpen(false)
+              onToggleTheme()
+            }}
+          >
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
+            {theme === 'dark' ? 'Modo crema (claro)' : 'Modo espresso (oscuro)'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false)
               onChangeToken()
             }}
           >
@@ -367,6 +398,25 @@ function LivePanel({
   const [ciReloadTick, setCiReloadTick] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => loadThemePreference())
+  const [effectiveTheme, setEffectiveTheme] = useState<ThemeMode>(() => applyTheme(loadThemePreference()))
+
+  useEffect(() => {
+    setEffectiveTheme(applyTheme(themePreference))
+    if (themePreference !== 'system' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => setEffectiveTheme(resolveTheme('system'))
+    media.addEventListener?.('change', onChange)
+    return () => media.removeEventListener?.('change', onChange)
+  }, [themePreference])
+
+  const handleToggleTheme = useCallback(() => {
+    const next: ThemeMode = effectiveTheme === 'dark' ? 'light' : 'dark'
+    setThemePreference(next)
+    setEffectiveTheme(saveThemePreference(next))
+  }, [effectiveTheme])
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), [])
   const handleCiWatchChanged = useCallback(() => setCiReloadTick((n) => n + 1), [])
   const handleOpenRepoPicker = useCallback(() => setLaunchModalOpen(true), [])
@@ -920,7 +970,7 @@ function LivePanel({
       <header className="topbar">
         <div className="topbar-left">
           <span className="brand">
-            <span className="brand-mark" aria-hidden="true" />
+            <BrandMark size={26} />
             CodeNetix
           </span>
           <nav className="view-tabs" role="tablist" aria-label="Vistas del Panel">
@@ -949,7 +999,12 @@ function LivePanel({
             <Icon name="plus" />
             Lanzar trabajo
           </button>
-          <MoreMenu onSettings={() => setSettingsOpen(true)} onChangeToken={() => onLogout()} />
+          <MoreMenu
+            theme={effectiveTheme}
+            onToggleTheme={handleToggleTheme}
+            onSettings={() => setSettingsOpen(true)}
+            onChangeToken={() => onLogout()}
+          />
         </div>
       </header>
 
@@ -1140,7 +1195,7 @@ function LivePanel({
                   elementsSelectable
                   proOptions={{ hideAttribution: true }}
                 >
-                  <Background color="#1e293b" gap={20} />
+                  <Background color="var(--border)" gap={20} />
                   <Controls showInteractive={false} />
                 </ReactFlow>
               </div>

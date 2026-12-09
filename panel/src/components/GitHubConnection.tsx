@@ -9,7 +9,7 @@ import {
   type FormDocument,
 } from '../api/client'
 import type { GitHubConnectionResponse, GitHubInstallationResponse } from '../api/generated'
-import { Loading } from './StatusBadge'
+import { Loading, StatusBadge } from './StatusBadge'
 
 export interface StartGitHubConnectParams {
   token: string
@@ -162,9 +162,11 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
       <div className="secret-field-head">
         <h3 id="github-connection-title">GitHub</h3>
         {connection ? (
-          <span className={connection.mode === 'None' ? 'pill' : 'pill pill-live'}>
-            {connection.mode === 'App' ? 'App conectada' : connection.mode === 'Token' ? 'Con token' : 'Sin conectar'}
-          </span>
+          <StatusBadge
+            tone={connection.mode === 'App' ? 'success' : connection.mode === 'Token' ? 'warning' : 'neutral'}
+            icon={connection.mode === 'App' ? 'check' : connection.mode === 'Token' ? 'alert' : 'clock'}
+            label={connection.mode === 'App' ? 'App conectada' : connection.mode === 'Token' ? 'Con token' : 'Sin conectar'}
+          />
         ) : null}
       </div>
 
@@ -204,11 +206,13 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
 
       {app ? (
         <div className="github-connected">
-          <p>
+          <p className="github-app-summary">
             App <strong>{app.slug}</strong> de {app.account}{' '}
-            <span className={app.installed ? 'pill pill-live' : 'pill pill-reconnecting'}>
-              {app.installed ? 'Instalada' : 'Falta elegir repos'}
-            </span>
+            <StatusBadge
+              tone={app.installed ? 'success' : 'warning'}
+              icon={app.installed ? 'check' : 'alert'}
+              label={app.installed ? 'Instalada' : 'Falta elegir repos'}
+            />
           </p>
           {connection?.mode === 'Token' ? (
             <div className="warning-banner" role="status">
