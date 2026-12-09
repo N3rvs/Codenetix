@@ -497,7 +497,7 @@ describe('Estado de los checks de la PR y sondeo acotado', () => {
     expect(pendingHtml).toContain(COMMIT_CHECKS_STATE_LABELS.Pending)
     expect(pendingHtml).toContain('1 en verde · 0 con fallo · 1 en curso')
     expect(pendingHtml).toContain('href="https://github.com/acme/api/pull/12/checks"')
-    expect(pendingHtml).toContain('>Ver checks en GitHub</a>')
+    expect(pendingHtml).toContain('>Ver checks en GitHub<svg')
 
     const successHtml = renderToStaticMarkup(
       createElement(PullRequestChecks, {

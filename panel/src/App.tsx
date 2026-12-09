@@ -183,13 +183,11 @@ function formatTime(iso: string): string {
 /** Menú «Más»: lo poco habitual (configuración, tema, cerrar sesión) fuera de la vista principal. */
 function MoreMenu({
   theme,
-  hasGitHubSession,
   onToggleTheme,
   onSettings,
   onChangeToken,
 }: {
   theme: ThemeMode
-  hasGitHubSession: boolean
   onToggleTheme: () => void
   onSettings: () => void
   onChangeToken: () => void
@@ -259,7 +257,7 @@ function MoreMenu({
               onChangeToken()
             }}
           >
-            {hasGitHubSession ? 'Cerrar sesión' : 'Cambiar token'}
+            Cerrar sesión
           </button>
         </div>
       ) : null}
@@ -919,7 +917,6 @@ function LivePanel({
           </button>
           <MoreMenu
             theme={effectiveTheme}
-            hasGitHubSession={authUser !== null}
             onToggleTheme={handleToggleTheme}
             onSettings={() => setSettingsOpen(true)}
             onChangeToken={() => onLogout()}

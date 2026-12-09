@@ -36,8 +36,8 @@ export interface VerdictRoundGroup {
 
 export const HISTORY_FILTER_OPTIONS: readonly { value: HistoryStateFilter; label: string }[] = [
   { value: 'all', label: 'Todos' },
-  { value: 'PullRequestCreated', label: 'PR abierto' },
-  { value: 'Failed', label: 'Fallida' },
+  { value: 'PullRequestCreated', label: 'PR abierta' },
+  { value: 'Failed', label: 'Falló' },
   { value: 'Cancelled', label: 'Cancelada' },
   { value: 'active', label: 'En curso' },
 ]

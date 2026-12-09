@@ -545,12 +545,14 @@ export function SecretsSettings({
             Cerrar
           </button>
         </div>
-        <p className="modal-description">
-          Conecta GitHub y cambia o renueva las keys de los Proveedores. {ROTATION_NOTICE}
-        </p>
-        <GitHubConnection token={token} onLogout={onLogout} onChanged={handleGitHubChanged} />
-        <AccessSettings token={token} onLogout={onLogout} />
-        {form}
+        <div className="modal-scroll-body">
+          <p className="modal-description">
+            Conecta GitHub y cambia o renueva las keys de los Proveedores. {ROTATION_NOTICE}
+          </p>
+          <GitHubConnection token={token} onLogout={onLogout} onChanged={handleGitHubChanged} />
+          <AccessSettings token={token} onLogout={onLogout} />
+          {form}
+        </div>
       </div>
     </div>
   )
