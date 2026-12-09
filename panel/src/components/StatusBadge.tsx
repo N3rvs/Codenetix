@@ -13,6 +13,7 @@ export type IconName =
   | 'trash'
   | 'more'
   | 'arrow'
+  | 'arrowUpRight'
   | 'refresh'
   | 'plus'
   | 'sun'
@@ -56,6 +57,7 @@ const PATHS: Record<Exclude<IconName, 'spinner'>, ReactNode> = {
     </>
   ),
   arrow: <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" />,
+  arrowUpRight: <path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10" />,
   refresh: <path d="M13 8a5 5 0 10-1.6 3.7M13 3.5V8H8.5" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
   sun: (

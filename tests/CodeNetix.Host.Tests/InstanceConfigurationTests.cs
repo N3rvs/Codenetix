@@ -101,7 +101,7 @@ public sealed class InstanceConfigurationTests : IDisposable
         using var response = await client.GetAsync("/api/health", Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("""{"status":"Ready","reasons":[]}""", await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("""{"status":"Ready","reasons":[],"details":[]}""", await response.Content.ReadAsStringAsync(Ct));
         await factory.Services.GetRequiredService<IInstanceHealth>().WhenReadyAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
     }
 

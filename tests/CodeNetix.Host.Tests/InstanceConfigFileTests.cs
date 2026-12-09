@@ -119,7 +119,7 @@ public sealed class InstanceConfigFileTests : IDisposable
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal(
-            """{"status":"Starting","reasons":[]}""",
+            """{"status":"Starting","reasons":[],"details":[]}""",
             await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 

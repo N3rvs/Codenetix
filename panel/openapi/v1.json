@@ -18,7 +18,14 @@
         "operationId": "GetHealth",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -29,7 +36,14 @@
         "operationId": "GetHealth",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -51,8 +65,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "OK",
+          "201": {
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -61,8 +75,8 @@
               }
             }
           },
-          "201": {
-            "description": "Created",
+          "200": {
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
@@ -707,6 +721,52 @@
         }
       }
     },
+    "/api/github/app/recreate": {
+      "post": {
+        "tags": [
+          "ConnectGitHubEndpoint"
+        ],
+        "operationId": "RecreateGitHubAppManifest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateGitHubAppManifestRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitHubAppManifestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/github/app/callback": {
       "get": {
         "tags": [
@@ -1018,6 +1078,19 @@
         }
       }
     },
+    "/api/auth/github/confirm-redirect-uri": {
+      "post": {
+        "tags": [
+          "AuthEndpoint"
+        ],
+        "operationId": "ConfirmGitHubRedirectUri",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
     "/api/auth/logout": {
       "post": {
         "tags": [
@@ -1084,6 +1157,72 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/setup/status": {
+      "get": {
+        "tags": [
+          "SetupEndpoint"
+        ],
+        "operationId": "GetSetupStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/setup/check-provider": {
+      "post": {
+        "tags": [
+          "SetupEndpoint"
+        ],
+        "operationId": "CheckSetupProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SetupProviderCheckRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupProviderCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1450,6 +1589,30 @@
               "null",
               "string"
             ]
+          },
+          "isSetupSession": {
+            "type": "boolean",
+            "default": false
+          },
+          "setupAvailable": {
+            "type": "boolean",
+            "default": false
+          },
+          "redirectUriMismatch": {
+            "type": "boolean",
+            "default": false
+          },
+          "expectedRedirectUri": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "appSettingsUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -1804,6 +1967,12 @@
               "null",
               "string"
             ]
+          },
+          "ownerLogin": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -2081,6 +2250,31 @@
           }
         }
       },
+      "HealthResponse": {
+        "required": [
+          "status",
+          "reasons",
+          "details"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstanceHealthReason"
+            }
+          }
+        }
+      },
       "IgnoredEventSummary": {
         "required": [
           "eventId",
@@ -2110,6 +2304,33 @@
           "receivedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "InstanceHealthReason": {
+        "required": [
+          "code",
+          "title",
+          "action",
+          "actionKind",
+          "technicalDetail"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actionKind": {
+            "type": "string"
+          },
+          "technicalDetail": {
+            "type": "string"
           }
         }
       },
@@ -4199,6 +4420,162 @@
           }
         }
       },
+      "SetupAiStatus": {
+        "required": [
+          "ok",
+          "provider",
+          "title",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupDockerStatus": {
+        "required": [
+          "ok",
+          "state",
+          "title",
+          "action",
+          "technicalDetail"
+        ],
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "technicalDetail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "SetupGitHubStatus": {
+        "required": [
+          "ok",
+          "appConnected",
+          "installed",
+          "ownerLogin",
+          "title",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "appConnected": {
+            "type": "boolean"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "ownerLogin": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupProviderCheckRequest": {
+        "required": [
+          "provider",
+          "apiKey"
+        ],
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "apiKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "baseUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "SetupProviderCheckResponse": {
+        "required": [
+          "valid",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupStatusResponse": {
+        "required": [
+          "ready",
+          "setupEligible",
+          "docker",
+          "ai",
+          "gitHub"
+        ],
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          },
+          "setupEligible": {
+            "type": "boolean"
+          },
+          "docker": {
+            "$ref": "#/components/schemas/SetupDockerStatus"
+          },
+          "ai": {
+            "$ref": "#/components/schemas/SetupAiStatus"
+          },
+          "gitHub": {
+            "$ref": "#/components/schemas/SetupGitHubStatus"
+          }
+        }
+      },
       "Spec": {
         "required": [
           "problem",
@@ -4522,6 +4899,9 @@
     },
     {
       "name": "AuthEndpoint"
+    },
+    {
+      "name": "SetupEndpoint"
     },
     {
       "name": "WatchCiEndpoint"

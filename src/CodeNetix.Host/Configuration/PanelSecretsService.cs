@@ -154,7 +154,7 @@ internal sealed partial class PanelSecretsService(
         }
     }
 
-    private async Task ReevaluateHealthWithTimeoutAsync()
+    public async Task ReevaluateHealthWithTimeoutAsync()
     {
         using var healthTimeout = new CancellationTokenSource(HealthCheckTimeout);
         try

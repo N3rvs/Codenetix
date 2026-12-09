@@ -47,6 +47,21 @@ internal sealed class AdminTokenMiddleware(
 
         if (sessionService.TryReadSession(context.Request, out var session) && session is not null)
         {
+            if (session.IsSetupSession)
+            {
+                if (IsStateChangingMethod(context.Request.Method)
+                    && !IsHubNegotiate(context.Request)
+                    && !GitHubSessionService.ValidateCsrf(context.Request))
+                {
+                    return ForbiddenAsync(context, "Token anti-CSRF ausente o no válido.");
+                }
+
+                sessionService.RenewSessionIfNeeded(context, session);
+                context.Items[GitHubSessionService.AuthMethodItemKey] = "setup";
+                context.Items[GitHubSessionService.GitHubSessionItemKey] = session;
+                return next(context);
+            }
+
             var policy = policyStore.GetPolicy();
             if (!policyStore.IsUserAllowed(session.Login, session.IsOrgMember))
             {

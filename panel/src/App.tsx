@@ -11,6 +11,7 @@ import {
 import {
   cancelRun,
   clearStoredToken,
+  confirmGitHubRedirectUri,
   COOKIE_SESSION_TOKEN,
   readCsrfCookie,
   describeAuthReturn,
@@ -40,7 +41,9 @@ import {
 } from './graph/buildPipelineGraph'
 import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, type IconName } from './components/StatusBadge'
 import { BrandMark } from './components/BrandMark'
+import { DiagnosticScreen } from './components/DiagnosticScreen'
 import { LoginScreen } from './components/LoginScreen'
+import { SetupWizard } from './components/SetupWizard'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
 import { CiWatchView } from './components/CiWatchView'
@@ -271,12 +274,14 @@ function LivePanel({
   token,
   authUser,
   initialRuns,
+  initialLaunchOpen = false,
   onLogout,
   onHealthChange,
 }: {
   token: string
   authUser: AuthUserResponse | null
   initialRuns: RunSummary[] | null
+  initialLaunchOpen?: boolean
   onLogout: (reason?: string) => void
   /** Tras guardar claves desde «Configuración»: el estado de salud que devuelve el servidor. */
   onHealthChange: (health: HealthInfo) => void
@@ -296,7 +301,7 @@ function LivePanel({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [loadingRuns, setLoadingRuns] = useState(initialRuns === null)
   const [cancellingRunIds, setCancellingRunIds] = useState<ReadonlySet<string>>(() => new Set())
-  const [launchModalOpen, setLaunchModalOpen] = useState(false)
+  const [launchModalOpen, setLaunchModalOpen] = useState(initialLaunchOpen)
   const [ciReloadTick, setCiReloadTick] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(true)
@@ -1273,9 +1278,41 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
   const [token, setToken] = useState<string | null>(() => loadStoredToken())
   const [authUser, setAuthUser] = useState<AuthUserResponse | null>(null)
   const [githubConnected, setGithubConnected] = useState(false)
+  const [setupAvailable, setSetupAvailable] = useState(false)
+  const [redirectUriMismatch, setRedirectUriMismatch] = useState(false)
+  const [expectedRedirectUri, setExpectedRedirectUri] = useState<string | null>(null)
+  const [appSettingsUrl, setAppSettingsUrl] = useState<string | null>(null)
+  const [showWizard, setShowWizard] = useState(false)
+  const [openLaunchAfterWizard, setOpenLaunchAfterWizard] = useState(false)
   const [sessionChecked, setSessionChecked] = useState(false)
   const [initialRuns, setInitialRuns] = useState<RunSummary[] | null>(null)
   const [logoutReason, setLogoutReason] = useState<string | null>(initialAuthNotice)
+
+  const refreshHealthAndSession = useCallback(async (signal?: AbortSignal) => {
+    const [health, session] = await Promise.all([
+      fetchHealth(signal),
+      fetchAuthSession(signal).catch(() => null),
+    ])
+    if (signal?.aborted) return health
+    setHealthState({ kind: 'health', health })
+    if (session) {
+      setGithubConnected(session.gitHubConnected)
+      setSetupAvailable(Boolean(session.setupAvailable))
+      setRedirectUriMismatch(Boolean(session.redirectUriMismatch))
+      setExpectedRedirectUri(session.expectedRedirectUri ?? null)
+      setAppSettingsUrl(session.appSettingsUrl ?? null)
+      if (session.authenticated && session.method === 'setup') {
+        setAuthUser(null)
+        setToken(COOKIE_SESSION_TOKEN)
+        setShowWizard(true)
+      } else if (session.authenticated && session.method === 'github' && session.user) {
+        setAuthUser(session.user)
+        setToken(COOKIE_SESSION_TOKEN)
+      }
+    }
+    setSessionChecked(true)
+    return health
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1283,20 +1320,8 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
 
     const load = async () => {
       try {
-        const [health, session] = await Promise.all([
-          fetchHealth(controller.signal),
-          fetchAuthSession(controller.signal).catch(() => null),
-        ])
+        const health = await refreshHealthAndSession(controller.signal)
         if (controller.signal.aborted) return
-        setHealthState({ kind: 'health', health })
-        if (session) {
-          setGithubConnected(session.gitHubConnected)
-          if (session.authenticated && session.method === 'github' && session.user) {
-            setAuthUser(session.user)
-            setToken(COOKIE_SESSION_TOKEN)
-          }
-        }
-        setSessionChecked(true)
         if (health.status === 'Starting') {
           timer = setTimeout(load, retryDelayMs)
         }
@@ -1312,7 +1337,7 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
       controller.abort()
       clearTimeout(timer)
     }
-  }, [])
+  }, [refreshHealthAndSession])
 
   const handleAuthenticated = useCallback((validatedToken: string, loadedRuns: RunSummary[]) => {
     setLogoutReason(null)
@@ -1328,12 +1353,18 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
       }
       clearStoredToken()
       setAuthUser(null)
+      setShowWizard(false)
       setInitialRuns(null)
       setLogoutReason(reason ?? null)
       setToken(null)
     },
     [token],
   )
+
+  const handleConfirmRedirectUri = useCallback(async () => {
+    await confirmGitHubRedirectUri(token ?? COOKIE_SESSION_TOKEN)
+    await refreshHealthAndSession()
+  }, [token, refreshHealthAndSession])
 
   // Guardar claves desde el Panel (historia 8.1) cambia la salud sin reiniciar: Diagnostic → Ready abre el Panel en vivo.
   const handleHealthChange = useCallback((health: HealthInfo) => {
@@ -1374,15 +1405,48 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
     )
   }
 
+  if (token && showWizard) {
+    return (
+      <SetupWizard
+        token={token}
+        onFinish={(action) => {
+          setShowWizard(false)
+          setOpenLaunchAfterWizard(action === 'launch')
+          void refreshHealthAndSession()
+        }}
+        onExit={() => {
+          setShowWizard(false)
+          void refreshHealthAndSession()
+        }}
+        onLogout={handleLogout}
+      />
+    )
+  }
+
   if (health.status === 'Diagnostic') {
-    // Primero entrar (GitHub o admin-token). Después, si falta una clave que se puede pegar aquí, configuración.
     if (!token) {
       return (
         <LoginScreen
           notice={logoutReason}
           githubConnected={githubConnected}
+          setupAvailable={setupAvailable}
+          redirectUriMismatch={redirectUriMismatch}
+          expectedRedirectUri={expectedRedirectUri}
+          appSettingsUrl={appSettingsUrl}
           diagnosticReasons={health.reasons}
+          onConfirmRedirectUri={handleConfirmRedirectUri}
           onAuthenticated={handleAuthenticated}
+        />
+      )
+    }
+
+    if (health.details && health.details.length > 0 && !health.details.some((d) => d.code.startsWith('missing_'))) {
+      return (
+        <DiagnosticScreen
+          reasons={health.reasons}
+          details={health.details}
+          onOpenWizard={() => setShowWizard(true)}
+          onRetry={() => void refreshHealthAndSession()}
         />
       )
     }
@@ -1402,6 +1466,11 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
       <LoginScreen
         notice={logoutReason}
         githubConnected={githubConnected}
+        setupAvailable={setupAvailable}
+        redirectUriMismatch={redirectUriMismatch}
+        expectedRedirectUri={expectedRedirectUri}
+        appSettingsUrl={appSettingsUrl}
+        onConfirmRedirectUri={handleConfirmRedirectUri}
         onAuthenticated={handleAuthenticated}
       />
     )
@@ -1412,6 +1481,7 @@ function AppContent({ initialAuthNotice }: { initialAuthNotice: string | null })
       token={token}
       authUser={authUser}
       initialRuns={initialRuns}
+      initialLaunchOpen={openLaunchAfterWizard}
       onLogout={handleLogout}
       onHealthChange={handleHealthChange}
     />

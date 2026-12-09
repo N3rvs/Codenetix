@@ -12,6 +12,7 @@ import type {
   GitHubIssueResponse,
   GitHubRepositoryResponse,
   IgnoredEventSummary,
+  InstanceHealthReason,
   ProblemDetails,
   RunChecksResponse,
   RunEvent,
@@ -22,6 +23,9 @@ import type {
   SecretsSettingsResponse,
   SetCiWatchedRepositoryRequest,
   SetCiWatchedRepositoryResponse,
+  SetupProviderCheckRequest,
+  SetupProviderCheckResponse,
+  SetupStatusResponse,
   SubmitManualEventRequest,
   SubmitManualEventResponse,
   UpdateAccessPolicyRequest,
@@ -37,7 +41,7 @@ export function setCsrfToken(token: string | null): void {
   cachedCsrfToken = token
 }
 
-/** Dirección de vuelta de OAuth que debe estar registrada como «Callback URL» en la GitHub App. */
+/** Dirección de vuelta de OAuth que debe estar registrada como «Redirect URI» en la GitHub App. */
 export function gitHubCallbackUrl(origin: string): string {
   return `${origin.replace(/\/+$/, '')}/api/auth/github/callback`
 }
@@ -80,6 +84,7 @@ export type HealthStatus = 'Starting' | 'Ready' | 'Diagnostic'
 export interface HealthInfo {
   status: HealthStatus
   reasons: string[]
+  details?: InstanceHealthReason[]
 }
 
 export class UnauthorizedError extends Error {
@@ -134,7 +139,11 @@ export async function fetchHealth(signal?: AbortSignal): Promise<HealthInfo> {
   if (body.status !== 'Starting' && body.status !== 'Ready' && body.status !== 'Diagnostic') {
     throw new Error('Respuesta de salud no reconocida.')
   }
-  return { status: body.status, reasons: Array.isArray(body.reasons) ? body.reasons : [] }
+  return {
+    status: body.status,
+    reasons: Array.isArray(body.reasons) ? body.reasons : [],
+    details: Array.isArray(body.details) ? body.details : [],
+  }
 }
 
 async function readProblemDetail(response: Response): Promise<string> {
@@ -936,5 +945,61 @@ export function stripAuthReturnParams(href: string): string {
     return url.pathname + url.search + url.hash
   } catch {
     return href
+  }
+}
+
+// --- Asistente de primera vez y guarda de Redirect URI (historia 10.7) -----------------------------
+
+export function fetchSetupStatus(token: string, signal?: AbortSignal): Promise<SetupStatusResponse> {
+  return authorizedJson<SetupStatusResponse>(token, '/api/setup/status', { signal })
+}
+
+export function checkSetupProvider(
+  token: string,
+  request: SetupProviderCheckRequest,
+  signal?: AbortSignal,
+): Promise<SetupProviderCheckResponse> {
+  return authorizedJson<SetupProviderCheckResponse>(token, '/api/setup/check-provider', {
+    method: 'POST',
+    signal,
+    body: JSON.stringify(request),
+  })
+}
+
+export function recreateGitHubAppManifest(
+  token: string,
+  request: CreateGitHubAppManifestRequest,
+  signal?: AbortSignal,
+): Promise<GitHubAppManifestResponse> {
+  const organization = request.organization?.trim() || null
+  const ownerLogin = request.ownerLogin?.trim().replace(/^@/, '') || null
+  return authorizedJson<GitHubAppManifestResponse>(token, '/api/github/app/recreate', {
+    method: 'POST',
+    signal,
+    body: JSON.stringify({ organization, origin: request.origin, ownerLogin }),
+  })
+}
+
+export async function confirmGitHubRedirectUri(token: string, signal?: AbortSignal): Promise<void> {
+  const response = await fetch('/api/auth/github/confirm-redirect-uri', {
+    method: 'POST',
+    signal,
+    headers: {
+      ...authHeaders(token, true),
+    },
+  })
+  if (response.status === 401) {
+    throw new UnauthorizedError()
+  }
+  if (!response.ok) {
+    throw new ApiHttpError(response.status, await readProblemDetail(response))
+  }
+}
+
+export function isSetupReturn(search: string): boolean {
+  try {
+    return new URLSearchParams(search).get('setup') === '1'
+  } catch {
+    return false
   }
 }

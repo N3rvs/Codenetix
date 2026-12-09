@@ -5,6 +5,7 @@ import {
   fetchGitHubConnection,
   gitHubCallbackUrl,
   isSafeHttpUrl,
+  recreateGitHubAppManifest,
   submitManifestForm,
   UnauthorizedError,
   type FormDocument,
@@ -65,7 +66,7 @@ function describeInstallation(installation: GitHubInstallationResponse): string 
   return `${installation.account} (${kind}): ${scope}${installation.suspended ? ' — suspendida' : ''}`
 }
 
-/** Paso para habilitar «Entrar con GitHub»: la Callback URL que debe tener registrada la GitHub App, con botón copiar. */
+/** Paso para habilitar «Entrar con GitHub»: la Redirect URI que debe tener registrada la GitHub App, con botón copiar. */
 export function CallbackUrlHelp({ origin }: { origin: string }) {
   const url = gitHubCallbackUrl(origin)
   const [copied, setCopied] = useState(false)
@@ -81,14 +82,14 @@ export function CallbackUrlHelp({ origin }: { origin: string }) {
     <div className="secret-help" id="github-callback-help">
       <p>
         Para habilitar «Entrar con GitHub», en GitHub → Settings → Developer settings → GitHub Apps → tu App, añade como{' '}
-        <strong>Callback URL</strong>:
+        <strong>Redirect URI</strong>:
       </p>
-      <p>
-        <code>{url}</code>{' '}
+      <div className="callback-url-row">
+        <code className="callback-url-code">{url}</code>
         <button type="button" className="btn btn-sm" onClick={() => void handleCopy()}>
           {copied ? 'Copiada' : 'Copiar'}
         </button>
-      </p>
+      </div>
       <p>Para «miembros de la organización», la app también necesita el permiso Members (lectura).</p>
     </div>
   )
@@ -111,6 +112,7 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
   const [organization, setOrganization] = useState('')
   const [orgError, setOrgError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [confirmRecreate, setConfirmRecreate] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [deletedSettingsUrl, setDeletedSettingsUrl] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -197,6 +199,33 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
       setError(err instanceof Error ? err.message : 'No se ha podido desconectar la app.')
     } finally {
       if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  const handleRecreate = async () => {
+    if (busy || abortRef.current !== null) return
+    const controller = new AbortController()
+    abortRef.current = controller
+    setBusy(true)
+    setError(null)
+    try {
+      const manifest = await recreateGitHubAppManifest(
+        token,
+        { organization: null, origin: window.location.origin },
+        controller.signal,
+      )
+      if (controller.signal.aborted) return
+      submitManifestForm(manifest.postUrl, manifest.manifest, doc)
+    } catch (err) {
+      if (controller.signal.aborted) return
+      if (err instanceof UnauthorizedError) {
+        onLogout(err.message)
+        return
+      }
+      setError(err instanceof Error ? err.message : 'No se pudo rehacer la App de GitHub.')
+      setBusy(false)
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null
     }
   }
 
@@ -321,10 +350,36 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
                 Añadir otra cuenta
               </a>
             ) : null}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setConfirmRecreate((v) => !v)}
+              disabled={busy}
+            >
+              Rehacer la App de GitHub
+            </button>
             <button type="button" className="btn btn-danger" onClick={() => void handleDisconnect()} disabled={busy}>
               Desconectar
             </button>
           </div>
+          {confirmRecreate ? (
+            <div className="warning-banner" role="status">
+              <div style={{ flex: 1 }}>
+                <strong>¿Rehacer la App de GitHub?</strong>
+                <p style={{ margin: '0.25rem 0 0' }}>
+                  Se creará una App nueva ya configurada con la Redirect URI actual y sustituirá a la anterior.
+                </p>
+                <div className="modal-actions" style={{ marginTop: '0.5rem' }}>
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmRecreate(false)} disabled={busy}>
+                    Cancelar
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleRecreate()} disabled={busy}>
+                    {busy ? 'Abriendo GitHub…' : 'Sí, rehacer App'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

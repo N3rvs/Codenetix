@@ -285,7 +285,9 @@ internal sealed record StoredGitHubApp(
     string Pem,
     string OwnerLogin,
     string OwnerType,
-    bool Installed)
+    bool Installed,
+    string? CreatedOrigin = null,
+    bool RedirectUriConfirmed = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public GitHubAppCredentials Credentials => new(Id, Slug, Pem);
@@ -304,7 +306,7 @@ internal sealed record StoredGitHubApp(
         }
     }
 
-    public static StoredGitHubApp From(GitHubAppRegistration registration)
+    public static StoredGitHubApp From(GitHubAppRegistration registration, string? createdOrigin = null)
     {
         ArgumentNullException.ThrowIfNull(registration);
         return new(
@@ -317,7 +319,9 @@ internal sealed record StoredGitHubApp(
             registration.Pem,
             registration.OwnerLogin,
             registration.OwnerType,
-            Installed: false);
+            Installed: false,
+            CreatedOrigin: createdOrigin,
+            RedirectUriConfirmed: !string.IsNullOrWhiteSpace(createdOrigin));
     }
 
     public override string ToString() => $"StoredGitHubApp({Id}, {Slug}, {OwnerLogin})";

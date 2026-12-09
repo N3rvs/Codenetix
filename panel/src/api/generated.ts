@@ -16,6 +16,11 @@ export interface AuthSessionResponse {
   ownerLogin: string | null
   user: null | AuthUserResponse
   csrfToken: string | null
+  isSetupSession?: boolean
+  setupAvailable?: boolean
+  redirectUriMismatch?: boolean
+  expectedRedirectUri?: string | null
+  appSettingsUrl?: string | null
 }
 
 export interface AuthUserResponse {
@@ -96,6 +101,7 @@ export type ConfigSource = "file" | "defaults"
 export interface CreateGitHubAppManifestRequest {
   organization: string | null
   origin: string | null
+  ownerLogin?: string | null
 }
 
 export interface EventResponse {
@@ -165,12 +171,26 @@ export interface GitHubRepositoryResponse {
   htmlUrl: string
 }
 
+export interface HealthResponse {
+  status: string
+  reasons: string[]
+  details: InstanceHealthReason[]
+}
+
 export interface IgnoredEventSummary {
   eventId: string
   source: string
   objectKey: string
   reason: string | null
   receivedAt: string
+}
+
+export interface InstanceHealthReason {
+  code: string
+  title: string
+  action: string
+  actionKind: string
+  technicalDetail: string
 }
 
 export type NotAutomatableCategory = "missing_information" | "too_large" | "out_of_scope"
@@ -611,6 +631,49 @@ export interface SetCiWatchedRepositoryRequest {
 export interface SetCiWatchedRepositoryResponse {
   fullName: string
   watched: boolean
+}
+
+export interface SetupAiStatus {
+  ok: boolean
+  provider: string | null
+  title: string
+  action: string
+}
+
+export interface SetupDockerStatus {
+  ok: boolean
+  state: string
+  title: string
+  action: string
+  technicalDetail: string | null
+}
+
+export interface SetupGitHubStatus {
+  ok: boolean
+  appConnected: boolean
+  installed: boolean
+  ownerLogin: string | null
+  title: string
+  action: string
+}
+
+export interface SetupProviderCheckRequest {
+  provider: string
+  apiKey: string | null
+  baseUrl?: string | null
+}
+
+export interface SetupProviderCheckResponse {
+  valid: boolean
+  message: string
+}
+
+export interface SetupStatusResponse {
+  ready: boolean
+  setupEligible: boolean
+  docker: SetupDockerStatus
+  ai: SetupAiStatus
+  gitHub: SetupGitHubStatus
 }
 
 export interface Spec {

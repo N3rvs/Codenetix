@@ -5,6 +5,26 @@ corrección dentro de un Sandbox Docker aislado con Egress Gateway, valida la co
 revisa el cambio y abre el PR. Se publica bajo la [licencia Apache 2.0](LICENSE); consulta también nuestra
 [política de seguridad](SECURITY.md).
 
+## Arranque en 1 comando (primera vez en 5 minutos)
+
+Sin tokens ni configuraciones previas: pega **un solo comando** y abre el enlace `/setup?code=…` que aparece en consola. El asistente te guía en 3 pasos (Docker, clave de IA y GitHub).
+
+**Windows / macOS (Docker Desktop):**
+
+```bash
+docker run -d --name codenetix -p 127.0.0.1:5000:5000 -v codenetix-data:/data -v /var/run/docker.sock:/var/run/docker.sock --group-add 0 -e CODENETIX__Sandbox__Image=ghcr.io/n3rvs/codenetix-sandbox:v0.1.0 ghcr.io/n3rvs/codenetix:v0.1.0 serve && docker logs -f codenetix
+```
+
+**Linux:**
+
+```bash
+docker run -d --name codenetix -p 127.0.0.1:5000:5000 -v codenetix-data:/data -v /var/run/docker.sock:/var/run/docker.sock --group-add "$(stat -L -c '%g' /var/run/docker.sock)" -e CODENETIX__Sandbox__Image=ghcr.io/n3rvs/codenetix-sandbox:v0.1.0 ghcr.io/n3rvs/codenetix:v0.1.0 serve && docker logs -f codenetix
+```
+
+O con Docker Compose (`docker-compose.yml` en la raíz): `docker compose up -d && docker compose logs -f`.
+
+Cuando veas `Abre http://localhost:5000/setup?code=…`, ábrelo en tu navegador. Si ejecutas CodeNetix en local sin contenedor, el navegador se abre solo.
+
 ## Requisitos
 
 - Docker (Docker Engine 24 o superior, o Docker Desktop) en Linux, macOS o Windows, x64 o arm64.

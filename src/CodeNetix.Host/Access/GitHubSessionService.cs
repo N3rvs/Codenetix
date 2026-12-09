@@ -11,7 +11,8 @@ internal sealed record GitHubSessionData(
     long Id,
     string AvatarUrl,
     bool IsOrgMember,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    bool IsSetupSession = false);
 
 internal sealed record OAuthChallenge(string State, string CodeChallenge);
 
@@ -93,7 +94,20 @@ internal sealed class GitHubSessionService(IDataProtectionProvider dataProtectio
         ArgumentNullException.ThrowIfNull(user);
 
         var expiresAt = time.GetUtcNow().Add(SessionLifetime);
-        var data = new GitHubSessionData(user.Login, user.Id, user.AvatarUrl, isOrgMember, expiresAt);
+        var data = new GitHubSessionData(user.Login, user.Id, user.AvatarUrl, isOrgMember, expiresAt, IsSetupSession: false);
+        WriteSessionCookie(context, data);
+
+        var csrf = Base64Url(RandomNumberGenerator.GetBytes(24));
+        WriteCsrfCookie(context, csrf, expiresAt);
+        return csrf;
+    }
+
+    public string IssueSetupSession(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var expiresAt = time.GetUtcNow().Add(SessionLifetime);
+        var data = new GitHubSessionData("__setup__", 0, string.Empty, false, expiresAt, IsSetupSession: true);
         WriteSessionCookie(context, data);
 
         var csrf = Base64Url(RandomNumberGenerator.GetBytes(24));

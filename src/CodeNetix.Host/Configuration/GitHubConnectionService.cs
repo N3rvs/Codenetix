@@ -79,14 +79,26 @@ internal sealed partial class GitHubConnectionService(
 
     public const string ConnectedRedirect = "/?github=connected";
 
-    private readonly Lock _lock = new();
-    private readonly List<(string State, DateTimeOffset CreatedAt)> _pending = [];
+    private sealed record PendingManifest(
+        string State,
+        DateTimeOffset CreatedAt,
+        string Origin,
+        bool ReplaceExisting,
+        string? OwnerLogin);
 
-    /// <summary>Manifest y URL del formulario de GitHub; <c>409</c> si ya hay una app conectada.</summary>
-    public ManifestResult CreateManifest(string? organization, string? origin, HttpRequest request)
+    private readonly Lock _lock = new();
+    private readonly List<PendingManifest> _pending = [];
+
+    /// <summary>Manifest y URL del formulario de GitHub; <c>409</c> si ya hay una app conectada (salvo <paramref name="replaceExisting"/>).</summary>
+    public ManifestResult CreateManifest(
+        string? organization,
+        string? origin,
+        HttpRequest request,
+        bool replaceExisting = false,
+        string? ownerLogin = null)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (store.Current.GitHubApp is not null)
+        if (!replaceExisting && store.Current.GitHubApp is not null)
         {
             return new ManifestResult(ManifestOutcome.AlreadyConnected, "Ya hay una app de GitHub conectada: desconéctala antes de crear otra.", null, null, null);
         }
@@ -102,7 +114,7 @@ internal sealed partial class GitHubConnectionService(
             return new ManifestResult(ManifestOutcome.Invalid, "El origen del Panel no es válido: debe ser la dirección (esquema y host, sin ruta) desde la que se abre este Panel.", null, null, null);
         }
 
-        var state = NewState();
+        var state = NewState(normalizedOrigin, replaceExisting, string.IsNullOrWhiteSpace(ownerLogin) ? null : ownerLogin.Trim().TrimStart('@'));
         var web = WebBaseUrl();
         var postUrl = org is null
             ? $"{web}/settings/apps/new?state={state}"
@@ -141,7 +153,7 @@ internal sealed partial class GitHubConnectionService(
     /// </summary>
     public async Task<string> HandleCallbackAsync(string? code, string? state)
     {
-        if (!TryConsumeState(state))
+        if (!TryConsumePending(state, out var pending))
         {
             LogCallbackRejected(ErrorReasons.State);
             return ErrorRedirect(ErrorReasons.State);
@@ -152,7 +164,7 @@ internal sealed partial class GitHubConnectionService(
             return ErrorRedirect(ErrorReasons.Exchange);
         }
 
-        if (store.Current.GitHubApp is not null)
+        if (!pending.ReplaceExisting && store.Current.GitHubApp is not null)
         {
             return ErrorRedirect(ErrorReasons.Conflict);
         }
@@ -168,9 +180,9 @@ internal sealed partial class GitHubConnectionService(
         // Antes de cualquier E/S posterior (guardar, registrar, responder).
         redactor.AddSecrets(registration.SecretValues());
 
-        var app = StoredGitHubApp.From(registration);
+        var app = StoredGitHubApp.From(registration, pending.Origin);
         var outcome = await secrets.UpdateGitHubAppAsync(
-            current => current.GitHubApp is null ? current.WithGitHubApp(app) : null,
+            current => pending.ReplaceExisting || current.GitHubApp is null ? current.WithGitHubApp(app) : null,
             CancellationToken.None).ConfigureAwait(false);
         switch (outcome)
         {
@@ -182,10 +194,14 @@ internal sealed partial class GitHubConnectionService(
         }
 
         setup.ResetCaches();
-        // Si la app es de una organización, esa cuenta no es una persona: no se fija como propietaria.
+        // Si la app es de una organización, esa cuenta no es una persona: se usa el usuario indicado (si lo hay).
         if (!PanelAccessPolicyStore.IsOrganizationOwner(app.OwnerType))
         {
             accessPolicyStore.SetOwner(app.OwnerLogin);
+        }
+        else if (!string.IsNullOrWhiteSpace(pending.OwnerLogin))
+        {
+            accessPolicyStore.SetOwner(pending.OwnerLogin);
         }
 
         LogConnected(app.Slug, app.OwnerLogin);
@@ -455,8 +471,39 @@ internal sealed partial class GitHubConnectionService(
         "/?github=error&reason=" + reason
         + (appSlug is not null && SlugPattern().IsMatch(appSlug) ? "&app=" + appSlug : string.Empty);
 
+    public static string CurrentOrigin(HttpRequest request) =>
+        $"{request.Scheme}://{request.Host}".TrimEnd('/');
+
+    public static bool IsRedirectUriValid(StoredGitHubApp app, HttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(request);
+
+        var currentOrigin = CurrentOrigin(request);
+        if (string.IsNullOrWhiteSpace(app.CreatedOrigin))
+        {
+            return app.RedirectUriConfirmed;
+        }
+
+        return string.Equals(app.CreatedOrigin, currentOrigin, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<bool> ConfirmRedirectUriAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var origin = CurrentOrigin(request);
+        var outcome = await secrets.UpdateGitHubAppAsync(
+            current => current.GitHubApp is { } app
+                ? current.WithGitHubApp(app with { CreatedOrigin = origin, RedirectUriConfirmed = true })
+                : null,
+            cancellationToken).ConfigureAwait(false);
+        return outcome == GitHubAppUpdateOutcome.Saved;
+    }
+
     /// <summary>Nuevo <c>state</c>: se descartan los caducados y, si hay 5 pendientes, el más antiguo.</summary>
-    internal string NewState()
+    internal string NewState() => NewState(string.Empty, replaceExisting: false, ownerLogin: null);
+
+    private string NewState(string origin, bool replaceExisting, string? ownerLogin)
     {
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var now = time.GetUtcNow();
@@ -468,15 +515,18 @@ internal sealed partial class GitHubConnectionService(
                 _pending.RemoveAt(0);
             }
 
-            _pending.Add((state, now));
+            _pending.Add(new PendingManifest(state, now, origin, replaceExisting, ownerLogin));
         }
 
         return state;
     }
 
     /// <summary>De un solo uso: un <c>state</c> ausente, desconocido, caducado o reutilizado no vale.</summary>
-    internal bool TryConsumeState(string? state)
+    internal bool TryConsumeState(string? state) => TryConsumePending(state, out _);
+
+    private bool TryConsumePending(string? state, out PendingManifest pending)
     {
+        pending = default!;
         if (string.IsNullOrWhiteSpace(state))
         {
             return false;
@@ -493,9 +543,15 @@ internal sealed partial class GitHubConnectionService(
                 return false;
             }
 
-            var (_, createdAt) = _pending[index];
+            var found = _pending[index];
             _pending.RemoveAt(index);
-            return now - createdAt < StateLifetime;
+            if (now - found.CreatedAt >= StateLifetime)
+            {
+                return false;
+            }
+
+            pending = found;
+            return true;
         }
     }
 

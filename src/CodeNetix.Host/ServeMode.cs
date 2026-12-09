@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CodeNetix.Contracts;
 using CodeNetix.Host.Access;
 using CodeNetix.Host.Configuration;
@@ -13,6 +14,7 @@ using CodeNetix.Host.Features.GetRunEvents;
 using CodeNetix.Host.Features.ListIgnoredEvents;
 using CodeNetix.Host.Features.ListRuns;
 using CodeNetix.Host.Features.ReceiveWebhook;
+using CodeNetix.Host.Features.Setup;
 using CodeNetix.Host.Features.SubmitManualEvent;
 using CodeNetix.Host.Features.WatchCi;
 using CodeNetix.Host.Hubs;
@@ -66,6 +68,8 @@ internal static class ServeMode
 
         builder.Services.AddSingleton<PanelAccessPolicyStore>();
         builder.Services.AddSingleton<GitHubSessionService>();
+        builder.Services.AddSingleton<SetupCodeService>();
+        builder.Services.AddHostedService<DiagnosticHealthMonitor>();
         var dataProtection = builder.Services.AddDataProtection()
             .SetApplicationName("CodeNetix");
         var dataDir = builder.Configuration["CODENETIX:Persistence:DataDirectory"]
@@ -136,6 +140,7 @@ internal static class ServeMode
         app.MapConfigureSecrets();
         app.MapConnectGitHub();
         app.MapAuthEndpoints();
+        app.MapSetupEndpoints();
         app.MapWatchCi();
         app.MapCleanHistory();
         app.MapHub<RunsHub>(RunsHub.Route);
@@ -153,6 +158,24 @@ internal static class ServeMode
         // Rutas del Panel (SPA) -> index.html.
         app.MapFallbackToFile("index.html");
 
+        app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            var setupCodes = app.Services.GetRequiredService<SetupCodeService>();
+            if (setupCodes.GetOrCreateCode() is { } code)
+            {
+                var setupUrl = $"http://localhost:{ListenPorts.Main}/setup?code={code}";
+                Console.WriteLine();
+                Console.WriteLine($"  Abre {setupUrl}");
+                Console.WriteLine();
+
+                if (!app.Environment.IsEnvironment("Testing")
+                    && !InstanceHealthClassifier.IsRunningInContainer())
+                {
+                    TryOpenBrowser(setupUrl);
+                }
+            }
+        });
+
         try
         {
             await app.RunAsync();
@@ -164,6 +187,25 @@ internal static class ServeMode
             // solo se asegura un mensaje final (redactado: no pasa por el sumidero de logs) y un código != 0.
             await Console.Error.WriteLineAsync(redactor.Redact($"CodeNetix no ha podido arrancar: {ex.Message}"));
             return CodeNetixCommandLine.ExitFailure;
+        }
+    }
+
+    private static void TryOpenBrowser(string url)
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+        }
+        catch
+        {
+            // Sin entorno gráfico o navegador: el enlace ya se ha impreso en consola.
         }
     }
 }

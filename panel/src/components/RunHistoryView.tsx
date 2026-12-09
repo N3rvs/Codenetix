@@ -156,15 +156,20 @@ export function RunHistoryDetail({
       {detail.state === 'Failed' || detail.failureReason || detail.failureDetail ? (
         <section className="history-failure-alert" role="alert">
           <div className="history-failure-title">
-            Fallo en la Ejecución
-            {detail.failureReason ? (
-              <>
-                : <code>{detail.failureReason}</code>
-              </>
-            ) : null}
+            La ejecución no pudo completarse.
           </div>
-          {detail.failureDetail ? (
-            <p className="history-failure-detail">{detail.failureDetail}</p>
+          {detail.failureReason || detail.failureDetail ? (
+            <details className="fold" style={{ marginTop: '0.5rem' }}>
+              <summary>Detalles técnicos</summary>
+              {detail.failureReason ? (
+                <p className="history-failure-detail">
+                  <code>{detail.failureReason}</code>
+                </p>
+              ) : null}
+              {detail.failureDetail ? (
+                <p className="history-failure-detail">{detail.failureDetail}</p>
+              ) : null}
+            </details>
           ) : null}
         </section>
       ) : null}

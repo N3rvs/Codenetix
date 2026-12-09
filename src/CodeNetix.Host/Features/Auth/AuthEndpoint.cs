@@ -15,6 +15,7 @@ internal static class AuthEndpoint
     public const string SessionRoute = "/api/auth/session";
     public const string GitHubLoginRoute = "/api/auth/github/login";
     public const string GitHubCallbackRoute = "/api/auth/github/callback";
+    public const string ConfirmRedirectUriRoute = "/api/auth/github/confirm-redirect-uri";
     public const string LogoutRoute = "/api/auth/logout";
     public const string AccessPolicyRoute = "/api/auth/access";
 
@@ -34,6 +35,10 @@ internal static class AuthEndpoint
             .Produces(StatusCodes.Status302Found)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden);
+
+        endpoints.MapPost(ConfirmRedirectUriRoute, HandleConfirmRedirectUriAsync)
+            .WithName("ConfirmGitHubRedirectUri")
+            .Produces(StatusCodes.Status204NoContent);
 
         endpoints.MapPost(LogoutRoute, HandleLogout)
             .WithName("Logout")
@@ -56,10 +61,17 @@ internal static class AuthEndpoint
         AdminTokenStore tokenStore,
         GitHubSessionService sessionService,
         PanelSecretStore secretStore,
-        PanelAccessPolicyStore policyStore)
+        PanelAccessPolicyStore policyStore,
+        SetupCodeService setupCodeService,
+        GitHubConnectionService gitHubConnection)
     {
-        var githubConnected = secretStore.Current.GitHubApp is not null;
+        var app = secretStore.Current.GitHubApp;
+        var githubConnected = app is not null;
         var policy = policyStore.GetPolicy();
+        var setupAvailable = setupCodeService.IsSetupEligible();
+        var redirectMismatch = app is not null && !GitHubConnectionService.IsRedirectUriValid(app, context.Request);
+        var expectedRedirectUri = redirectMismatch ? BuildCallbackUrl(context.Request) : null;
+        var appSettingsUrl = redirectMismatch && app is not null ? gitHubConnection.SettingsUrlOf(app) : null;
 
         if (AdminTokenMiddleware.IsAuthorized(context.Request, tokenStore.EffectiveToken))
         {
@@ -69,27 +81,55 @@ internal static class AuthEndpoint
                 GitHubConnected: githubConnected,
                 OwnerLogin: policy.OwnerLogin,
                 User: null,
-                CsrfToken: null));
+                CsrfToken: null,
+                IsSetupSession: false,
+                SetupAvailable: setupAvailable,
+                RedirectUriMismatch: redirectMismatch,
+                ExpectedRedirectUri: expectedRedirectUri,
+                AppSettingsUrl: appSettingsUrl));
         }
 
-        if (sessionService.TryReadSession(context.Request, out var session)
-            && session is not null
-            && policyStore.IsUserAllowed(session.Login, session.IsOrgMember))
+        if (sessionService.TryReadSession(context.Request, out var session) && session is not null)
         {
-            var csrf = sessionService.EnsureCsrfToken(context, session.ExpiresAt);
-            var user = new AuthUserResponse(
-                session.Login,
-                session.Id,
-                session.AvatarUrl,
-                policyStore.IsOwner(session.Login));
+            if (session.IsSetupSession)
+            {
+                var setupCsrf = sessionService.EnsureCsrfToken(context, session.ExpiresAt);
+                return Results.Ok(new AuthSessionResponse(
+                    Authenticated: true,
+                    Method: "setup",
+                    GitHubConnected: githubConnected,
+                    OwnerLogin: policy.OwnerLogin,
+                    User: null,
+                    CsrfToken: setupCsrf,
+                    IsSetupSession: true,
+                    SetupAvailable: setupAvailable,
+                    RedirectUriMismatch: redirectMismatch,
+                    ExpectedRedirectUri: expectedRedirectUri,
+                    AppSettingsUrl: appSettingsUrl));
+            }
 
-            return Results.Ok(new AuthSessionResponse(
-                Authenticated: true,
-                Method: "github",
-                GitHubConnected: githubConnected,
-                OwnerLogin: policy.OwnerLogin,
-                User: user,
-                CsrfToken: csrf));
+            if (policyStore.IsUserAllowed(session.Login, session.IsOrgMember))
+            {
+                var csrf = sessionService.EnsureCsrfToken(context, session.ExpiresAt);
+                var user = new AuthUserResponse(
+                    session.Login,
+                    session.Id,
+                    session.AvatarUrl,
+                    policyStore.IsOwner(session.Login));
+
+                return Results.Ok(new AuthSessionResponse(
+                    Authenticated: true,
+                    Method: "github",
+                    GitHubConnected: githubConnected,
+                    OwnerLogin: policy.OwnerLogin,
+                    User: user,
+                    CsrfToken: csrf,
+                    IsSetupSession: false,
+                    SetupAvailable: setupAvailable,
+                    RedirectUriMismatch: redirectMismatch,
+                    ExpectedRedirectUri: expectedRedirectUri,
+                    AppSettingsUrl: appSettingsUrl));
+            }
         }
 
         return Results.Ok(new AuthSessionResponse(
@@ -98,7 +138,12 @@ internal static class AuthEndpoint
             GitHubConnected: githubConnected,
             OwnerLogin: policy.OwnerLogin,
             User: null,
-            CsrfToken: null));
+            CsrfToken: null,
+            IsSetupSession: false,
+            SetupAvailable: setupAvailable,
+            RedirectUriMismatch: redirectMismatch,
+            ExpectedRedirectUri: expectedRedirectUri,
+            AppSettingsUrl: appSettingsUrl));
     }
 
     private static IResult HandleGitHubLogin(
@@ -116,6 +161,16 @@ internal static class AuthEndpoint
                     statusCode: StatusCodes.Status409Conflict,
                     title: "GitHub no está conectado",
                     detail: "Conecta primero la GitHub App con el token de administrador.");
+        }
+
+        if (!GitHubConnectionService.IsRedirectUriValid(app, context.Request))
+        {
+            return PrefersHtml(context.Request)
+                ? Results.Redirect("/?auth=redirect_uri_mismatch")
+                : Results.Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "Falta un paso en GitHub",
+                    detail: "La Redirect URI de la GitHub App no coincide con este origen.");
         }
 
         var challenge = sessionService.CreateOAuthChallenge();
@@ -236,6 +291,15 @@ internal static class AuthEndpoint
         return Results.Redirect("/");
     }
 
+    private static async Task<IResult> HandleConfirmRedirectUriAsync(
+        HttpContext context,
+        GitHubConnectionService gitHubConnection,
+        CancellationToken cancellationToken)
+    {
+        await gitHubConnection.ConfirmRedirectUriAsync(context.Request, cancellationToken).ConfigureAwait(false);
+        return Results.NoContent();
+    }
+
     private static IResult HandleLogout(HttpContext context)
     {
         GitHubSessionService.ClearSession(context);
@@ -303,7 +367,8 @@ internal static class AuthEndpoint
 
     private static bool IsTokenAuth(HttpContext context) =>
         context.Items.TryGetValue(GitHubSessionService.AuthMethodItemKey, out var method)
-        && string.Equals(method as string, "token", StringComparison.Ordinal);
+        && (string.Equals(method as string, "token", StringComparison.Ordinal)
+            || string.Equals(method as string, "setup", StringComparison.Ordinal));
 
     private static bool CanEditPolicy(HttpContext context, PanelAccessPolicyStore policyStore)
     {

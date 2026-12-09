@@ -16,16 +16,20 @@ internal static class GetHealthEndpoint
     {
         endpoints.MapMethods(Route, [HttpMethods.Get, HttpMethods.Head], (InstanceHealth health) =>
             {
-                var (status, reasons) = health.Read();
-                var body = new HealthResponse(status.ToString(), reasons);
+                var (status, reasons, details) = health.ReadWithDetails();
+                var body = new HealthResponse(status.ToString(), reasons, details);
                 return status == InstanceHealthStatus.Starting
                     ? Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable)
                     : Results.Ok(body);
             })
-            .WithName("GetHealth");
+            .WithName("GetHealth")
+            .Produces<HealthResponse>();
 
         return endpoints;
     }
 }
 
-internal sealed record HealthResponse(string Status, IReadOnlyList<string> Reasons);
+internal sealed record HealthResponse(
+    string Status,
+    IReadOnlyList<string> Reasons,
+    IReadOnlyList<InstanceHealthReason> Details);

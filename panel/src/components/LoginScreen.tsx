@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchRuns, saveStoredToken, UnauthorizedError } from '../api/client'
+import { fetchRuns, isSafeHttpUrl, saveStoredToken, UnauthorizedError } from '../api/client'
 import type { RunSummary } from '../api/generated'
 import { BrandMark } from './BrandMark'
 import { SecretInput, validateAdminToken } from './FormFields'
@@ -24,19 +24,31 @@ export function GitHubMark({ size = 18 }: { size?: number }) {
 export interface LoginScreenProps {
   notice: string | null
   githubConnected: boolean
+  setupAvailable?: boolean
+  redirectUriMismatch?: boolean
+  expectedRedirectUri?: string | null
+  appSettingsUrl?: string | null
   diagnosticReasons?: readonly string[]
+  onConfirmRedirectUri?: () => Promise<void> | void
   onAuthenticated: (token: string, initialRuns: RunSummary[]) => void
 }
 
 export function LoginScreen({
   notice,
   githubConnected,
+  setupAvailable = false,
+  redirectUriMismatch = false,
+  expectedRedirectUri = null,
+  appSettingsUrl = null,
   diagnosticReasons,
+  onConfirmRedirectUri,
   onAuthenticated,
 }: LoginScreenProps) {
   const [input, setInput] = useState('')
   const [fieldError, setFieldError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [confirmingUri, setConfirmingUri] = useState(false)
+  const [copiedUri, setCopiedUri] = useState(false)
   const [error, setError] = useState<string | null>(notice)
 
   useEffect(() => {
@@ -73,11 +85,31 @@ export function LoginScreen({
     }
   }
 
+  const handleCopyUri = async () => {
+    if (!expectedRedirectUri) return
+    try {
+      await navigator.clipboard.writeText(expectedRedirectUri)
+      setCopiedUri(true)
+    } catch {
+      setCopiedUri(false)
+    }
+  }
+
+  const handleConfirmUri = async () => {
+    if (!onConfirmRedirectUri || confirmingUri) return
+    setConfirmingUri(true)
+    try {
+      await onConfirmRedirectUri()
+    } finally {
+      setConfirmingUri(false)
+    }
+  }
+
   const tokenForm = (
     <form className="token-form" onSubmit={handleSubmit} noValidate>
       <SecretInput
         id="admin-token-input"
-        label="admin-token"
+        label="Token de emergencia"
         required
         autoComplete="current-password"
         placeholder="cnx_..."
@@ -93,14 +125,14 @@ export function LoginScreen({
         disabled={submitting}
       />
       <details className="fold">
-        <summary>¿Dónde está el token?</summary>
+        <summary>¿Dónde está?</summary>
         <p>
-          En <code>/data/admin.token</code> o en <code>CODENETIX__Host__AccessToken</code>.
+          Lo ves en la consola al arrancar o ejecutando <code>docker exec codenetix cat /data/admin.token</code>.
         </p>
       </details>
       <button type="submit" className="btn btn-primary" disabled={submitting} aria-busy={submitting || undefined}>
         {submitting ? <Icon name="spinner" /> : null}
-        {submitting ? 'Comprobando…' : 'Entrar con token'}
+        {submitting ? 'Comprobando…' : 'Entrar'}
       </button>
     </form>
   )
@@ -116,14 +148,9 @@ export function LoginScreen({
           <p className="login-tagline">Del aviso a la pull request, con control</p>
         </div>
 
-        {diagnosticReasons ? (
+        {diagnosticReasons && diagnosticReasons.length > 0 ? (
           <div className="login-diagnostic">
-            <p className="login-note">Está en marcha, pero falta completar la configuración:</p>
-            <ul>
-              {diagnosticReasons.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
+            <p className="login-note">Falta completar la configuración inicial para empezar.</p>
           </div>
         ) : null}
 
@@ -133,25 +160,61 @@ export function LoginScreen({
           </div>
         ) : null}
 
-        {githubConnected ? (
-          <>
-            <a href="/api/auth/github/login" className="btn btn-github">
-              <GitHubMark size={18} />
-              Entrar con GitHub
-            </a>
-            <details className="fold login-token-fold">
-              <summary>Entrar con token</summary>
-              {tokenForm}
-            </details>
-          </>
+        {githubConnected && redirectUriMismatch ? (
+          <div className="warning-banner redirect-mismatch-box" role="alert">
+            <div>
+              <strong>Falta un paso en GitHub</strong>
+              <p className="login-note" style={{ marginTop: '0.35rem' }}>
+                Añade esta <strong>Redirect URI</strong> en los ajustes de tu App de GitHub para poder entrar:
+              </p>
+              {expectedRedirectUri ? (
+                <div className="callback-url-row">
+                  <code className="callback-url-code">{expectedRedirectUri}</code>
+                  <button type="button" className="btn btn-sm" onClick={() => void handleCopyUri()}>
+                    {copiedUri ? 'Copiada' : 'Copiar'}
+                  </button>
+                </div>
+              ) : null}
+              <div className="modal-actions" style={{ justifyContent: 'flex-start', marginTop: '0.5rem' }}>
+                {appSettingsUrl && isSafeHttpUrl(appSettingsUrl) ? (
+                  <a href={appSettingsUrl} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
+                    Abrir ajustes en GitHub
+                    <Icon name="arrowUpRight" />
+                  </a>
+                ) : null}
+                {onConfirmRedirectUri ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={confirmingUri}
+                    onClick={() => void handleConfirmUri()}
+                  >
+                    {confirmingUri ? 'Comprobando…' : 'Ya lo he hecho'}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : githubConnected ? (
+          <a href="/api/auth/github/login" className="btn btn-github">
+            <GitHubMark size={18} />
+            Entrar con GitHub
+          </a>
+        ) : setupAvailable ? (
+          <div className="info-banner" role="status">
+            <span>
+              <strong>Primera vez:</strong> abre el enlace <code>/setup?code=…</code> que aparece en la consola para
+              configurarlo sin tokens.
+            </span>
+          </div>
         ) : (
-          <>
-            <p className="login-note">
-              GitHub aún no está conectado: entra con el token la primera vez.
-            </p>
-            {tokenForm}
-          </>
+          <p className="login-note">GitHub aún no está conectado: entra con el acceso de emergencia la primera vez.</p>
         )}
+
+        <details className="fold login-token-fold">
+          <summary>Acceso de emergencia</summary>
+          {tokenForm}
+        </details>
       </section>
     </main>
   )

@@ -20,6 +20,7 @@ internal static class ConnectGitHubEndpoint
 {
     public const string ConnectionRoute = "/api/github/connection";
     public const string ManifestRoute = "/api/github/app/manifest";
+    public const string RecreateRoute = "/api/github/app/recreate";
     public const string AppRoute = "/api/github/app";
     public const string RepositoriesRoute = "/api/github/repositories";
     public const string IssuesRoute = "/api/github/repositories/{owner}/{repo}/issues";
@@ -35,6 +36,11 @@ internal static class ConnectGitHubEndpoint
             .Produces<GitHubAppManifestResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        endpoints.MapPost(RecreateRoute, HandleRecreateManifest)
+            .WithName("RecreateGitHubAppManifest")
+            .Produces<GitHubAppManifestResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest);
 
         endpoints.MapGet(GitHubConnectionService.CallbackRoute, HandleCallbackAsync)
             .WithName("GitHubAppCallback")
@@ -95,11 +101,21 @@ internal static class ConnectGitHubEndpoint
 
     private static IResult HandleManifest(HttpContext context, CreateGitHubAppManifestRequest? request, GitHubConnectionService service)
     {
-        var result = service.CreateManifest(request?.Organization, request?.Origin, context.Request);
+        var result = service.CreateManifest(request?.Organization, request?.Origin, context.Request, replaceExisting: false, ownerLogin: request?.OwnerLogin);
         return result.Outcome switch
         {
             ManifestOutcome.Created => Results.Ok(new GitHubAppManifestResponse(result.PostUrl!, result.Manifest!, result.State!)),
             ManifestOutcome.AlreadyConnected => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Ya hay una app de GitHub conectada", detail: result.Detail, instance: context.Request.Path),
+            _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Petición no válida", detail: result.Detail, instance: context.Request.Path),
+        };
+    }
+
+    private static IResult HandleRecreateManifest(HttpContext context, CreateGitHubAppManifestRequest? request, GitHubConnectionService service)
+    {
+        var result = service.CreateManifest(request?.Organization, request?.Origin, context.Request, replaceExisting: true, ownerLogin: request?.OwnerLogin);
+        return result.Outcome switch
+        {
+            ManifestOutcome.Created => Results.Ok(new GitHubAppManifestResponse(result.PostUrl!, result.Manifest!, result.State!)),
             _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Petición no válida", detail: result.Detail, instance: context.Request.Path),
         };
     }
@@ -192,7 +208,7 @@ internal static class ConnectGitHubEndpoint
 
 /// <param name="Organization">Opcional: crear la app en esta organización (si no, en la cuenta personal).</param>
 /// <param name="Origin">Origen del Panel (<c>window.location.origin</c>).</param>
-internal sealed record CreateGitHubAppManifestRequest(string? Organization, string? Origin);
+internal sealed record CreateGitHubAppManifestRequest(string? Organization, string? Origin, string? OwnerLogin = null);
 
 /// <param name="PostUrl">Destino del formulario <c>POST</c> (con <c>state</c>).</param>
 /// <param name="Manifest">Manifest en JSON (valor del campo <c>manifest</c> del formulario).</param>

@@ -19,7 +19,7 @@ describe('pantalla de acceso con GitHub (10.6)', () => {
     expect(html).toContain('Del aviso a la pull request, con control')
     expect(html).toContain('href="/api/auth/github/login"')
     expect(html).toContain('Entrar con GitHub')
-    expect(html).toContain('<summary>Entrar con token</summary>')
+    expect(html).toContain('<summary>Acceso de emergencia</summary>')
     expect(html).toContain('id="admin-token-input"')
   })
 
@@ -31,7 +31,7 @@ describe('pantalla de acceso con GitHub (10.6)', () => {
         onAuthenticated: () => {},
       }),
     )
-    expect(html).toContain('GitHub aún no está conectado: entra con el token la primera vez.')
+    expect(html).toContain('GitHub aún no está conectado: entra con el acceso de emergencia la primera vez.')
     expect(html).not.toContain('href="/api/auth/github/login"')
     expect(html).toContain('id="admin-token-input"')
   })
