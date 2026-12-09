@@ -1,4 +1,6 @@
 import type {
+  AccessPolicyResponse,
+  AuthSessionResponse,
   CancelRunResponse,
   CleanupResponse,
   CiWatchOverviewResponse,
@@ -22,10 +24,44 @@ import type {
   SetCiWatchedRepositoryResponse,
   SubmitManualEventRequest,
   SubmitManualEventResponse,
+  UpdateAccessPolicyRequest,
   UpdateSecretsRequest,
 } from './generated'
 
 export const ADMIN_TOKEN_STORAGE_KEY = 'codenetix.adminToken'
+export const COOKIE_SESSION_TOKEN = '__session__'
+
+let cachedCsrfToken: string | null = null
+
+export function setCsrfToken(token: string | null): void {
+  cachedCsrfToken = token
+}
+
+/** Dirección de vuelta de OAuth que debe estar registrada como «Callback URL» en la GitHub App. */
+export function gitHubCallbackUrl(origin: string): string {
+  return `${origin.replace(/\/+$/, '')}/api/auth/github/callback`
+}
+
+export function readCsrfCookie(): string | null {
+  if (typeof document !== 'undefined') {
+    const match = document.cookie.match(/(?:^|;\s*)codenetix_csrf=([^;]+)/)
+    if (match) {
+      return decodeURIComponent(match[1])
+    }
+  }
+  return cachedCsrfToken
+}
+
+export function authHeaders(token: string, includeCsrf = false): Record<string, string> {
+  if (token && token !== COOKIE_SESSION_TOKEN) {
+    return { Authorization: `Bearer ${token}` }
+  }
+  if (includeCsrf) {
+    const csrf = readCsrfCookie()
+    return csrf ? { 'X-CSRF-Token': csrf } : {}
+  }
+  return {}
+}
 
 /**
  * Comprueba que una URL externa usa exclusivamente esquema http: o https: antes de renderizar un enlace.
@@ -123,7 +159,7 @@ export async function fetchRuns(
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token),
     },
   })
 
@@ -147,7 +183,7 @@ export async function fetchRunDetail(
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token),
     },
   })
 
@@ -174,7 +210,7 @@ export async function fetchRunEvents(
       signal,
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
+        ...authHeaders(token),
       },
     },
   )
@@ -209,7 +245,7 @@ export async function cancelRun(
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token, true),
     },
   })
 
@@ -264,7 +300,7 @@ export async function submitManualEvent(
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token, true),
     },
     body: JSON.stringify(payload),
   })
@@ -289,7 +325,7 @@ export async function fetchEvent(
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token),
     },
   })
 
@@ -316,7 +352,7 @@ export async function fetchIgnoredEvents(
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token),
     },
   })
 
@@ -360,7 +396,7 @@ export async function fetchSecretsSettings(token: string, signal?: AbortSignal):
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token),
     },
   })
 
@@ -398,7 +434,7 @@ export async function updateSecrets(
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token, true),
     },
     body: JSON.stringify(body),
   })
@@ -436,12 +472,14 @@ export const GITHUB_APP_URL = '/api/github/app'
 export const GITHUB_REPOSITORIES_URL = '/api/github/repositories'
 
 async function authorizedJson<T>(token: string, url: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const isMutating = method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH'
   const response = await fetch(url, {
     ...init,
     headers: {
       Accept: 'application/json',
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token, isMutating),
     },
   })
 
@@ -771,7 +809,7 @@ async function sendDelete(token: string, url: string, signal?: AbortSignal): Pro
     signal,
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(token, true),
     },
   })
 
@@ -813,4 +851,90 @@ export async function cleanHistory(
   const query = params.length > 0 ? `?${params.join('&')}` : ''
   const response = await sendDelete(token, `${HISTORY_ROUTES[kind]}${query}`, signal)
   return ((await response.json()) as CleanupResponse).count
+}
+
+// --- Inicio de sesión con GitHub y control de acceso (historia 10.6) -------------------------------
+
+export async function fetchAuthSession(signal?: AbortSignal): Promise<AuthSessionResponse> {
+  const response = await fetch('/api/auth/session', {
+    signal,
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) {
+    throw new ApiHttpError(response.status, await readProblemDetail(response))
+  }
+  const session = (await response.json()) as AuthSessionResponse
+  setCsrfToken(session.csrfToken ?? null)
+  return session
+}
+
+export async function logoutSession(token: string): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: {
+        ...authHeaders(token, true),
+      },
+    })
+  } finally {
+    setCsrfToken(null)
+  }
+}
+
+export function fetchAccessPolicy(token: string, signal?: AbortSignal): Promise<AccessPolicyResponse> {
+  return authorizedJson<AccessPolicyResponse>(token, '/api/auth/access', { signal })
+}
+
+export function updateAccessPolicy(
+  token: string,
+  request: UpdateAccessPolicyRequest,
+  signal?: AbortSignal,
+): Promise<AccessPolicyResponse> {
+  return authorizedJson<AccessPolicyResponse>(token, '/api/auth/access', {
+    method: 'PUT',
+    signal,
+    body: JSON.stringify(request),
+  })
+}
+
+export function describeAuthReturn(
+  search: string,
+  origin: string = typeof window !== 'undefined' ? window.location.origin : '',
+): string | null {
+  const params = new URLSearchParams(search)
+  const auth = params.get('auth')
+  if (!auth) return null
+  if (auth === 'denied') {
+    const owner = params.get('owner')?.trim()
+    return owner
+      ? `No tienes acceso a este CodeNetix. Pide acceso a ${owner}.`
+      : 'No tienes acceso a este CodeNetix. Pide acceso a quien lo administra.'
+  }
+  const reason = params.get('reason')
+  switch (reason) {
+    case 'state':
+      return 'El intento de inicio de sesión caducó o no es válido. Inténtalo de nuevo.'
+    case 'exchange':
+      return 'GitHub rechazó el código de acceso. Inténtalo de nuevo.'
+    case 'unavailable':
+      return 'GitHub no responde en este momento. Inténtalo de nuevo.'
+    case 'callback':
+      return `Tu GitHub App no tiene registrada la dirección de vuelta. En GitHub → Settings → Developer settings → GitHub Apps → tu App, añade como Callback URL: ${gitHubCallbackUrl(origin)}`
+    case 'not_configured':
+      return 'GitHub aún no está conectado: entra con el token la primera vez para conectarlo.'
+    default:
+      return 'No se pudo completar el inicio de sesión con GitHub.'
+  }
+}
+
+export function stripAuthReturnParams(href: string): string {
+  try {
+    const url = new URL(href)
+    url.searchParams.delete('auth')
+    url.searchParams.delete('reason')
+    url.searchParams.delete('owner')
+    return url.pathname + url.search + url.hash
+  } catch {
+    return href
+  }
 }

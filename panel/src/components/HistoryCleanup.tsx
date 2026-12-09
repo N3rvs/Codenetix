@@ -196,6 +196,20 @@ export function CleanupButton({
     setStep({ kind: 'closed' })
   }, [])
 
+  useEffect(() => {
+    if (step.kind === 'closed') {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [step.kind, close])
+
   const handleFailure = useCallback(
     (err: unknown) => {
       if (err instanceof UnauthorizedError) {

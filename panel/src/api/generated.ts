@@ -1,6 +1,30 @@
 // Archivo generado automáticamente desde /openapi/v1.json (AD-14). No editar a mano.
 // Regenerar con: npm run generate:api
 
+export interface AccessPolicyResponse {
+  ownerLogin: string | null
+  allowedUsers: string[]
+  allowedOrganization: string | null
+  canEdit: boolean
+  canEditOwner?: boolean
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean
+  method: string
+  gitHubConnected: boolean
+  ownerLogin: string | null
+  user: null | AuthUserResponse
+  csrfToken: string | null
+}
+
+export interface AuthUserResponse {
+  login: string
+  id: number
+  avatarUrl: string
+  isOwner: boolean
+}
+
 export interface CancelRunResponse {
   runId: string
   shortId: string
@@ -636,6 +660,12 @@ export interface TestReport {
 }
 
 export type TestResultFormat = "junit" | "trx" | "jest-json" | null
+
+export interface UpdateAccessPolicyRequest {
+  allowedUsers: string[]
+  allowedOrganization: string | null
+  ownerLogin?: string | null
+}
 
 export interface UpdateSecretsRequest {
   gitHubToken: string | null

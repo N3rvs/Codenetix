@@ -66,6 +66,9 @@ public sealed class GitHubAppConnectionTests : IAsyncDisposable
         Assert.Equal("https://github.com/N3rvs/Codenetix", root.GetProperty("url").GetString());
         Assert.Equal(Origin + "/api/github/app/callback", root.GetProperty("redirect_url").GetString());
         Assert.Equal(Origin + "/api/github/app/installed", root.GetProperty("setup_url").GetString());
+        Assert.Equal([Origin + "/api/auth/github/callback"], root.GetProperty("callback_urls").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.False(root.GetProperty("request_oauth_on_install").GetBoolean());
+        Assert.Equal("read", root.GetProperty("default_permissions").GetProperty("members").GetString());
         Assert.True(root.GetProperty("setup_on_update").GetBoolean());
         Assert.False(root.GetProperty("public").GetBoolean());
         Assert.Empty(root.GetProperty("default_events").EnumerateArray());

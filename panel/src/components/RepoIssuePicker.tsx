@@ -12,6 +12,7 @@ import {
 } from '../api/client'
 import type { GitHubIssueResponse, GitHubRepositoryResponse } from '../api/generated'
 import { chooseReposUrl } from './GitHubConnection'
+import { TextInput } from './FormFields'
 import { Loading } from './StatusBadge'
 
 export const NO_REPOS_MESSAGE = 'La app no tiene repos todavía: elige cuáles puede usar.'
@@ -312,15 +313,16 @@ export function RepoIssuePicker({
 
   return (
     <div className="repo-picker">
-      <label htmlFor="repo-picker-search">Repo</label>
-      <input
+      <TextInput
         id="repo-picker-search"
+        label="Repo"
         type="search"
         autoComplete="off"
         spellCheck={false}
+        trimOnBlur={false}
         placeholder="Busca por nombre…"
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onValueChange={setQuery}
       />
       {watchError ? (
         <div className="error-banner" role="alert">

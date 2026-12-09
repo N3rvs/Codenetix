@@ -1,17 +1,23 @@
 using System.Security.Cryptography;
 using System.Text;
+using CodeNetix.Host.Features.Auth;
 using CodeNetix.Host.Features.GetHealth;
 using Microsoft.Net.Http.Headers;
 
 namespace CodeNetix.Host.Access;
 
 /// <summary>
-/// Único middleware de autenticación (AD-17): <c>/api/**</c>, <c>/hubs/**</c> y <c>/openapi/**</c> exigen
-/// <c>Authorization: Bearer &lt;admin-token&gt;</c>. Solo en <c>/hubs/**</c> se acepta además el parámetro de
-/// consulta <c>access_token</c> (requerido por WebSocket/SSE de SignalR en navegador). Va antes del enrutado,
-/// así que un <c>/api</c> desconocido sin token da 401 y no 404. Única excepción: <c>GET /api/health</c>.
+/// Único middleware de autenticación (AD-17, historia 10.6): <c>/api/**</c>, <c>/hubs/**</c> y <c>/openapi/**</c>
+/// exigen <c>Authorization: Bearer &lt;admin-token&gt;</c> (o <c>?access_token=</c> solo en <c>/hubs/**</c>) o una
+/// cookie de sesión de GitHub firmada con Data Protection (con verificación de lista de acceso y anti-CSRF en
+/// métodos que modifican estado). Excepciones anónimas: <c>GET /api/health</c>, las vueltas de GitHub App y los
+/// endpoints de inicio/estado de sesión (<c>/api/auth/session</c>, <c>/api/auth/github/*</c>).
 /// </summary>
-internal sealed class AdminTokenMiddleware(RequestDelegate next, AdminTokenStore tokenStore)
+internal sealed class AdminTokenMiddleware(
+    RequestDelegate next,
+    AdminTokenStore tokenStore,
+    GitHubSessionService sessionService,
+    PanelAccessPolicyStore policyStore)
 {
     public const string ApiPrefix = "/api";
     public const string HubsPrefix = "/hubs";
@@ -21,8 +27,43 @@ internal sealed class AdminTokenMiddleware(RequestDelegate next, AdminTokenStore
 
     public Task InvokeAsync(HttpContext context)
     {
-        if (!RequiresToken(context.Request) || IsAuthorized(context.Request, tokenStore.EffectiveToken))
+        if (!RequiresToken(context.Request))
         {
+            // Para rutas anónimas (p. ej. /api/auth/logout), si llega cookie de sesión en un método mutante, validar CSRF.
+            if (IsStateChangingMethod(context.Request.Method)
+                && sessionService.TryReadSession(context.Request, out _)
+                && !GitHubSessionService.ValidateCsrf(context.Request))
+            {
+                return ForbiddenAsync(context, "Token anti-CSRF ausente o no válido.");
+            }
+            return next(context);
+        }
+
+        if (IsAuthorized(context.Request, tokenStore.EffectiveToken))
+        {
+            context.Items[GitHubSessionService.AuthMethodItemKey] = "token";
+            return next(context);
+        }
+
+        if (sessionService.TryReadSession(context.Request, out var session) && session is not null)
+        {
+            var policy = policyStore.GetPolicy();
+            if (!policyStore.IsUserAllowed(session.Login, session.IsOrgMember))
+            {
+                GitHubSessionService.ClearSession(context);
+                return ForbiddenAsync(context, PanelAccessPolicyStore.AccessDeniedMessage(policy.OwnerLogin));
+            }
+
+            if (IsStateChangingMethod(context.Request.Method)
+                && !IsHubNegotiate(context.Request)
+                && !GitHubSessionService.ValidateCsrf(context.Request))
+            {
+                return ForbiddenAsync(context, "Token anti-CSRF ausente o no válido.");
+            }
+
+            sessionService.RenewSessionIfNeeded(context, session);
+            context.Items[GitHubSessionService.AuthMethodItemKey] = "github";
+            context.Items[GitHubSessionService.GitHubSessionItemKey] = session;
             return next(context);
         }
 
@@ -47,8 +88,46 @@ internal sealed class AdminTokenMiddleware(RequestDelegate next, AdminTokenStore
         var isGitHubReturn = HttpMethods.IsGet(request.Method)
             && (IsPath(path.Value, Configuration.GitHubConnectionService.CallbackRoute)
                 || IsPath(path.Value, Configuration.GitHubConnectionService.InstalledRoute));
-        return !isAnonymousHealth && !isGitHubReturn;
+
+        // Historia 10.6: estado de sesión, inicio de login con GitHub, callback OAuth y cierre de sesión.
+        var isAuthAnonymous = (HttpMethods.IsGet(request.Method)
+                && (IsPath(path.Value, AuthEndpoint.SessionRoute)
+                    || IsPath(path.Value, AuthEndpoint.GitHubLoginRoute)
+                    || IsPath(path.Value, AuthEndpoint.GitHubCallbackRoute)))
+            || (HttpMethods.IsPost(request.Method) && IsPath(path.Value, AuthEndpoint.LogoutRoute));
+
+        return !isAnonymousHealth && !isGitHubReturn && !isAuthAnonymous;
     }
+
+    /// <summary>
+    /// <c>POST /hubs/&lt;hub&gt;/negotiate</c> (ruta exacta, un solo segmento de hub): no cambia estado, así que no exige
+    /// anti-CSRF (el cliente de SignalR no puede añadir la cabecera de forma fiable). Sigue exigiendo sesión válida.
+    /// </summary>
+    private static bool IsHubNegotiate(HttpRequest request)
+    {
+        if (!HttpMethods.IsPost(request.Method))
+        {
+            return false;
+        }
+
+        var path = request.Path.Value;
+        if (path is null)
+        {
+            return false;
+        }
+
+        var segments = path.Trim('/').Split('/');
+        return segments.Length == 3
+            && string.Equals(segments[0], HubsPrefix.TrimStart('/'), StringComparison.OrdinalIgnoreCase)
+            && segments[1].Length > 0
+            && string.Equals(segments[2], "negotiate", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsStateChangingMethod(string method) =>
+        HttpMethods.IsPost(method)
+        || HttpMethods.IsPut(method)
+        || HttpMethods.IsDelete(method)
+        || HttpMethods.IsPatch(method);
 
     /// <summary><paramref name="route"/> con, como mucho, una barra final (sin distinguir mayúsculas).</summary>
     private static bool IsPath(string? path, string route)
@@ -145,8 +224,15 @@ internal sealed class AdminTokenMiddleware(RequestDelegate next, AdminTokenStore
         context.Response.Headers[HeaderNames.WWWAuthenticate] = BearerScheme;
         return Results.Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
-                title: "Se requiere el admin-token",
-                detail: "Envía la cabecera 'Authorization: Bearer <admin-token>'. El token está en /data/admin.token o en CODENETIX__Host__AccessToken.")
+                title: "Se requiere iniciar sesión",
+                detail: "Inicia sesión con GitHub o envía la cabecera 'Authorization: Bearer <admin-token>'.")
             .ExecuteAsync(context);
     }
+
+    private static Task ForbiddenAsync(HttpContext context, string detail) =>
+        Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Acceso denegado",
+                detail: detail)
+            .ExecuteAsync(context);
 }

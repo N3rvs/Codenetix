@@ -3,13 +3,15 @@ import {
   createGitHubAppManifest,
   disconnectGitHubApp,
   fetchGitHubConnection,
+  gitHubCallbackUrl,
   isSafeHttpUrl,
   submitManifestForm,
   UnauthorizedError,
   type FormDocument,
 } from '../api/client'
 import type { GitHubConnectionResponse, GitHubInstallationResponse } from '../api/generated'
-import { Loading } from './StatusBadge'
+import { TextInput, validateGitHubOrganization } from './FormFields'
+import { Icon, Loading, StatusBadge } from './StatusBadge'
 
 export interface StartGitHubConnectParams {
   token: string
@@ -63,6 +65,35 @@ function describeInstallation(installation: GitHubInstallationResponse): string 
   return `${installation.account} (${kind}): ${scope}${installation.suspended ? ' — suspendida' : ''}`
 }
 
+/** Paso para habilitar «Entrar con GitHub»: la Callback URL que debe tener registrada la GitHub App, con botón copiar. */
+export function CallbackUrlHelp({ origin }: { origin: string }) {
+  const url = gitHubCallbackUrl(origin)
+  const [copied, setCopied] = useState(false)
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <div className="secret-help" id="github-callback-help">
+      <p>
+        Para habilitar «Entrar con GitHub», en GitHub → Settings → Developer settings → GitHub Apps → tu App, añade como{' '}
+        <strong>Callback URL</strong>:
+      </p>
+      <p>
+        <code>{url}</code>{' '}
+        <button type="button" className="btn btn-sm" onClick={() => void handleCopy()}>
+          {copied ? 'Copiada' : 'Copiar'}
+        </button>
+      </p>
+      <p>Para «miembros de la organización», la app también necesita el permiso Members (lectura).</p>
+    </div>
+  )
+}
+
 export interface GitHubConnectionProps {
   token: string
   /** Estado ya cargado (evita la primera petición; útil en pruebas). */
@@ -78,6 +109,7 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
   const [connection, setConnection] = useState<GitHubConnectionResponse | null>(initialConnection)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [organization, setOrganization] = useState('')
+  const [orgError, setOrgError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [deletedSettingsUrl, setDeletedSettingsUrl] = useState<string | null>(null)
@@ -113,7 +145,17 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
-  const handleConnect = async () => {
+  const handleConnect = async (event?: React.FormEvent) => {
+    event?.preventDefault()
+    if (busy || abortRef.current !== null) {
+      return
+    }
+    const validationError = validateGitHubOrganization(organization)
+    if (validationError) {
+      setOrgError(validationError)
+      return
+    }
+    setOrgError(null)
     const controller = new AbortController()
     abortRef.current = controller
     setBusy(true)
@@ -128,6 +170,10 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
       }
       setError(err instanceof Error ? err.message : 'No se ha podido iniciar la conexión con GitHub.')
       setBusy(false)
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null
+      }
     }
   }
 
@@ -162,9 +208,11 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
       <div className="secret-field-head">
         <h3 id="github-connection-title">GitHub</h3>
         {connection ? (
-          <span className={connection.mode === 'None' ? 'pill' : 'pill pill-live'}>
-            {connection.mode === 'App' ? 'App conectada' : connection.mode === 'Token' ? 'Con token' : 'Sin conectar'}
-          </span>
+          <StatusBadge
+            tone={connection.mode === 'App' ? 'success' : connection.mode === 'Token' ? 'warning' : 'neutral'}
+            icon={connection.mode === 'App' ? 'check' : connection.mode === 'Token' ? 'alert' : 'clock'}
+            label={connection.mode === 'App' ? 'App conectada' : connection.mode === 'Token' ? 'Con token' : 'Sin conectar'}
+          />
         ) : null}
       </div>
 
@@ -178,37 +226,46 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
       {connection ? <p className="secret-status">{describeGitHubMode(connection)}</p> : null}
 
       {connection && !app ? (
-        <div className="github-connect">
+        <form className="github-connect" onSubmit={(e) => void handleConnect(e)} noValidate>
           <p className="secret-help">
             Con un clic, esta instancia crea <strong>su propia app de GitHub</strong> (sin servidores de terceros). Después
             GitHub te deja <strong>elegir los repos con casillas</strong>. Sin tokens que copiar ni permisos que adivinar.
           </p>
-          <label htmlFor="github-organization">En una organización (opcional)</label>
-          <input
+          <TextInput
             id="github-organization"
-            type="text"
+            label="En una organización (opcional)"
             autoComplete="off"
             spellCheck={false}
             placeholder="nombre-de-la-organizacion"
             value={organization}
-            onChange={(e) => setOrganization(e.target.value)}
+            error={orgError}
+            onValueChange={(value) => {
+              setOrganization(value)
+              if (orgError) {
+                setOrgError(validateGitHubOrganization(value))
+              }
+            }}
+            onBlur={() => setOrgError(validateGitHubOrganization(organization))}
             disabled={busy}
           />
           <div className="modal-actions">
-            <button type="button" className="btn btn-primary" onClick={() => void handleConnect()} disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy} aria-busy={busy || undefined}>
+              {busy ? <Icon name="spinner" /> : null}
               {busy ? 'Abriendo GitHub…' : 'Conectar con GitHub'}
             </button>
           </div>
-        </div>
+        </form>
       ) : null}
 
       {app ? (
         <div className="github-connected">
-          <p>
+          <p className="github-app-summary">
             App <strong>{app.slug}</strong> de {app.account}{' '}
-            <span className={app.installed ? 'pill pill-live' : 'pill pill-reconnecting'}>
-              {app.installed ? 'Instalada' : 'Falta elegir repos'}
-            </span>
+            <StatusBadge
+              tone={app.installed ? 'success' : 'warning'}
+              icon={app.installed ? 'check' : 'alert'}
+              label={app.installed ? 'Instalada' : 'Falta elegir repos'}
+            />
           </p>
           {connection?.mode === 'Token' ? (
             <div className="warning-banner" role="status">
@@ -252,6 +309,7 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
               ) : null}
             </div>
           ) : null}
+          <CallbackUrlHelp origin={typeof window !== 'undefined' ? window.location.origin : ''} />
           <div className="modal-actions">
             {reposUrl ? (
               <a className="btn btn-primary" href={reposUrl}>
