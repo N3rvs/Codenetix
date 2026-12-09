@@ -35,6 +35,7 @@ import {
 } from './graph/buildPipelineGraph'
 import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, type IconName } from './components/StatusBadge'
 import { BrandMark } from './components/BrandMark'
+import { SecretInput, validateAdminToken } from './components/FormFields'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
 import { CiWatchView } from './components/CiWatchView'
@@ -185,6 +186,7 @@ function TokenGate({
   onAuthenticated: (token: string, initialRuns: RunSummary[]) => void
 }) {
   const [input, setInput] = useState('')
+  const [fieldError, setFieldError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(notice)
 
@@ -194,13 +196,18 @@ function TokenGate({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    const trimmed = input.trim()
-    if (!trimmed) {
-      setError('Introduce el admin-token para acceder al Panel.')
+    if (submitting) {
       return
     }
+    const validationError = validateAdminToken(input)
+    if (validationError) {
+      setFieldError(validationError)
+      return
+    }
+    const trimmed = input.trim()
 
     setSubmitting(true)
+    setFieldError(null)
     setError(null)
     try {
       const runs = await fetchRuns(trimmed)
@@ -257,15 +264,22 @@ function TokenGate({
             </details>
           </>
         )}
-        <form className="token-form" onSubmit={handleSubmit}>
-          <label htmlFor="admin-token-input">admin-token</label>
-          <input
+        <form className="token-form" onSubmit={handleSubmit} noValidate>
+          <SecretInput
             id="admin-token-input"
-            type="password"
+            label="admin-token"
+            required
             autoComplete="current-password"
             placeholder="cnx_..."
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            error={fieldError}
+            onValueChange={(value) => {
+              setInput(value)
+              if (fieldError) {
+                setFieldError(validateAdminToken(value))
+              }
+            }}
+            onBlur={() => setFieldError(validateAdminToken(input))}
             disabled={submitting}
           />
           {error ? (
@@ -273,7 +287,8 @@ function TokenGate({
               {error}
             </div>
           ) : null}
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
+          <button type="submit" className="btn btn-primary" disabled={submitting} aria-busy={submitting || undefined}>
+            {submitting ? <Icon name="spinner" /> : null}
             {submitting ? 'Comprobando…' : 'Entrar'}
           </button>
         </form>

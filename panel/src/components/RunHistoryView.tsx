@@ -19,6 +19,7 @@ import { CleanupButton, DeleteItemButton, RUNS_NOUN } from './HistoryCleanup'
 import { IgnoredEventsList } from './IgnoredEventsList'
 import { PullRequestChecks } from './PullRequestChecks'
 import { EmptyState, Icon, isRunFinished, Loading, RunStatusBadge, StatusBadge, type Tone } from './StatusBadge'
+import { TextInput } from './FormFields'
 import { STATE_LABELS } from '../graph/buildPipelineGraph'
 import {
   aggregateTokenUsage,
@@ -726,13 +727,16 @@ export function RunHistoryView({
         </div>
 
         <div className="history-controls">
-          <input
+          <TextInput
+            id="history-search-input"
+            label="Buscar Ejecuciones por shortId o repositorio"
+            srOnlyLabel
             type="search"
             className="history-search"
             placeholder="Buscar por #id o repo/issue…"
-            aria-label="Buscar Ejecuciones por shortId o repositorio"
+            trimOnBlur={false}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onValueChange={setQuery}
           />
 
           <div className="history-filters" role="group" aria-label="Filtrar por estado">

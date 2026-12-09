@@ -6,6 +6,8 @@ import {
   waitForEventRun,
 } from '../api/client'
 import { RepoIssuePicker } from './RepoIssuePicker'
+import { TextInput, useModalFocus, validateIssueUrl } from './FormFields'
+import { Icon } from './StatusBadge'
 
 export interface LaunchWorkModalProps {
   open: boolean
@@ -161,10 +163,14 @@ export function LaunchWorkModal({
 }: LaunchWorkModalProps) {
   const [tab, setTab] = useState<LaunchTab>(initialTab)
   const [url, setUrl] = useState('')
+  const [fieldError, setFieldError] = useState<string | null>(null)
   const [phase, setPhase] = useState<LaunchPhase>('idle')
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const urlInputRef = useRef<HTMLInputElement | null>(null)
+
+  useModalFocus(open, tab === 'link' ? urlInputRef : undefined)
 
   const cancelPending = useCallback(() => {
     abortRef.current?.abort()
@@ -189,6 +195,7 @@ export function LaunchWorkModal({
       cancelPending()
       setTab(initialTab)
       setUrl('')
+      setFieldError(null)
       setPhase('idle')
       setError(null)
       setInfo(null)
@@ -230,6 +237,12 @@ export function LaunchWorkModal({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    const validationError = validateIssueUrl(url)
+    if (validationError) {
+      setFieldError(validationError)
+      return
+    }
+    setFieldError(null)
     await launch(trimmedUrl)
   }
 
@@ -351,18 +364,31 @@ export function LaunchWorkModal({
           Pega la URL de una issue de GitHub.
         </p>
 
-        <form className="modal-form" onSubmit={(e) => void handleSubmit(e)}>
-          <label htmlFor="launch-work-url">URL de la issue</label>
-          <input
+        <form className="modal-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+          <TextInput
+            inputRef={urlInputRef}
             id="launch-work-url"
+            label="URL de la issue"
+            required
+            monospace
             type="text"
             autoComplete="off"
             spellCheck={false}
             placeholder="https://github.com/owner/repo/issues/123"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            error={fieldError}
+            onValueChange={(value) => {
+              setUrl(value)
+              if (fieldError) {
+                setFieldError(validateIssueUrl(value))
+              }
+            }}
+            onBlur={() => {
+              if (url.trim()) {
+                setFieldError(validateIssueUrl(url))
+              }
+            }}
             disabled={busy}
-            autoFocus
           />
 
           {error ? (
@@ -390,7 +416,9 @@ export function LaunchWorkModal({
               type="submit"
               className="btn btn-primary"
               disabled={busy || trimmedUrl.length === 0}
+              aria-busy={busy || undefined}
             >
+              {busy ? <Icon name="spinner" /> : null}
               {phase === 'submitting'
                 ? 'Enviando…'
                 : phase === 'waiting'

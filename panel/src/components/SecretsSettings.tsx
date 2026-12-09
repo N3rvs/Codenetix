@@ -14,7 +14,8 @@ import type {
   UpdateSecretsRequest,
 } from '../api/generated'
 import { GitHubConnection } from './GitHubConnection'
-import { Loading, StatusBadge } from './StatusBadge'
+import { SecretInput, useModalFocus, validateSecretDraft } from './FormFields'
+import { Icon, Loading, StatusBadge } from './StatusBadge'
 
 /** Enlaces de ayuda (se abren en otra pestaña, sin `opener`). */
 export const SECRET_HELP_LINKS = {
@@ -219,8 +220,10 @@ export function SecretsSettings({
   const [success, setSuccess] = useState<SecretsSettingsResponse | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
+  const modalCardRef = useRef<HTMLDivElement | null>(null)
 
   const visible = mode === 'setup' || open
+  useModalFocus(mode === 'modal' && open, modalCardRef)
 
   useEffect(() => {
     if (!visible) {
@@ -291,6 +294,22 @@ export function SecretsSettings({
       return
     }
 
+    const localErrors: Partial<Record<PanelSecretId, string>> = {}
+    for (const secret of secrets) {
+      const val = drafts[secret.id]
+      if (val) {
+        const err = validateSecretDraft(val)
+        if (err) {
+          localErrors[secret.id] = err
+        }
+      }
+    }
+    if (Object.keys(localErrors).length > 0) {
+      setFieldErrors(localErrors)
+      setError('Revisa los mensajes de cada clave antes de guardar.')
+      return
+    }
+
     const controller = new AbortController()
     abortRef.current = controller
     setSaving(true)
@@ -340,42 +359,53 @@ export function SecretsSettings({
       {secrets.map((secret) => {
         const copy = SECRET_COPY[secret.id]
         const inputId = `secret-${secret.id}`
-        const statusId = `${inputId}-status`
         const fieldError = fieldErrors[secret.id]
         const field = (
           <fieldset key={secret.id} className="secret-field" disabled={saving}>
-            <div className="secret-field-head">
-              <label htmlFor={inputId}>{copy.label}</label>
-              <StatusBadge
-                tone={secret.configured ? 'success' : 'neutral'}
-                icon={secret.configured ? 'check' : 'clock'}
-                label={secret.configured ? 'Configurada' : 'Pendiente'}
-              />
-            </div>
-            <p className="secret-help">{copy.help}</p>
-            <input
+            <SecretInput
               id={inputId}
-              type="password"
+              label={copy.label}
+              headerExtra={
+                <StatusBadge
+                  tone={secret.configured ? 'success' : 'neutral'}
+                  icon={secret.configured ? 'check' : 'clock'}
+                  label={secret.configured ? 'Configurada' : 'Pendiente'}
+                />
+              }
+              hint={
+                <>
+                  <p className="secret-help">{copy.help}</p>
+                  <p className="secret-status">{describeSecretStatus(secret)}</p>
+                </>
+              }
               autoComplete="new-password"
               spellCheck={false}
               placeholder={secret.editable ? copy.placeholder : 'Gestionada fuera del Panel'}
               value={drafts[secret.id] ?? ''}
-              onChange={(e) => {
-                const value = e.target.value
+              onValueChange={(value) => {
                 setDrafts((current) => ({ ...current, [secret.id]: value }))
+                if (fieldError) {
+                  const err = validateSecretDraft(value)
+                  setFieldErrors((prev) => {
+                    const next = { ...prev }
+                    if (err) next[secret.id] = err
+                    else delete next[secret.id]
+                    return next
+                  })
+                }
+              }}
+              onBlur={() => {
+                const err = validateSecretDraft(drafts[secret.id] ?? '')
+                setFieldErrors((prev) => {
+                  const next = { ...prev }
+                  if (err) next[secret.id] = err
+                  else delete next[secret.id]
+                  return next
+                })
               }}
               disabled={!secret.editable}
-              aria-describedby={statusId}
-              aria-invalid={fieldError ? true : undefined}
+              error={fieldError}
             />
-            <p id={statusId} className="secret-status">
-              {describeSecretStatus(secret)}
-            </p>
-            {fieldError ? (
-              <div className="field-error" role="alert">
-                {fieldError}
-              </div>
-            ) : null}
           </fieldset>
         )
         if (secret.id !== 'GitHubToken') {
@@ -434,7 +464,8 @@ export function SecretsSettings({
             Ir al Panel
           </button>
         ) : (
-          <button type="submit" className="btn btn-primary" disabled={!canSave}>
+          <button type="submit" className="btn btn-primary" disabled={!canSave} aria-busy={saving || undefined}>
+            {saving ? <Icon name="spinner" /> : null}
             {saving ? 'Probando…' : 'Probar y guardar'}
           </button>
         )}
@@ -499,7 +530,14 @@ export function SecretsSettings({
         }
       }}
     >
-      <div className="modal-card secrets-modal" role="dialog" aria-modal="true" aria-labelledby="secrets-settings-title">
+      <div
+        ref={modalCardRef}
+        tabIndex={-1}
+        className="modal-card secrets-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="secrets-settings-title"
+      >
         <div className="modal-header">
           <h2 id="secrets-settings-title">Configuración</h2>
           <button type="button" className="btn btn-sm" onClick={handleClose} disabled={saving} aria-label="Cerrar">
