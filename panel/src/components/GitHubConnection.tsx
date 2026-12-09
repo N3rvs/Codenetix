@@ -83,12 +83,12 @@ export function CallbackUrlHelp({ origin }: { origin: string }) {
         Para habilitar «Entrar con GitHub», en GitHub → Settings → Developer settings → GitHub Apps → tu App, añade como{' '}
         <strong>Callback URL</strong>:
       </p>
-      <p>
-        <code>{url}</code>{' '}
+      <div className="callback-url-row">
+        <code className="callback-url-code">{url}</code>
         <button type="button" className="btn btn-sm" onClick={() => void handleCopy()}>
           {copied ? 'Copiada' : 'Copiar'}
         </button>
-      </p>
+      </div>
       <p>Para «miembros de la organización», la app también necesita el permiso Members (lectura).</p>
     </div>
   )
@@ -282,8 +282,14 @@ export function GitHubConnection({ token, initialConnection = null, onLogout, on
                 <li key={installation.id}>
                   {describeInstallation(installation)}{' '}
                   {isSafeHttpUrl(installation.manageUrl) ? (
-                    <a href={installation.manageUrl} target="_blank" rel="noopener noreferrer">
+                    <a
+                      className="btn btn-sm"
+                      href={installation.manageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
                       Cambiar repos
+                      <Icon name="arrowUpRight" />
                     </a>
                   ) : null}
                 </li>

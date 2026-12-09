@@ -254,7 +254,10 @@ input:focus-visible,
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--text-muted);
+  opacity: 0.78;
   cursor: not-allowed;
 }
 
@@ -270,8 +273,15 @@ input:focus-visible,
   border-color: var(--accent-hover);
 }
 
+.btn-primary:disabled {
+  background: var(--border-strong);
+  border-color: var(--border-strong);
+  color: var(--on-accent);
+  opacity: 0.65;
+}
+
 .btn-danger {
-  background: var(--danger-soft);
+  background: var(--surface);
   border-color: var(--danger-border);
   color: var(--danger-text);
   font-weight: 600;
@@ -281,6 +291,13 @@ input:focus-visible,
   background: var(--danger);
   border-color: var(--danger);
   color: var(--on-accent);
+}
+
+.btn-danger:disabled {
+  background: var(--surface-hover);
+  border-color: var(--border);
+  color: var(--text-muted);
+  opacity: 0.78;
 }
 
 /* Botón discreto: para acciones secundarias que no deben competir con la principal. */
@@ -711,22 +728,23 @@ a.btn {
 .view-tabs {
   display: inline-flex;
   align-items: center;
-  padding: 3px;
+  padding: 4px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--bg);
-  gap: 2px;
+  gap: 4px;
 }
 
 .view-tab {
-  padding: 0.35rem var(--space-3);
+  padding: 0.38rem var(--space-3);
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font: inherit;
+  font-family: var(--font-sans);
   font-size: var(--fs-sm);
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
@@ -1408,26 +1426,32 @@ a.btn {
 }
 
 .history-filter-btn {
-  padding: 0.2rem 0.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.28rem 0.65rem;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: transparent;
+  background: var(--surface);
   color: var(--text-muted);
-  font: inherit;
+  font-family: var(--font-sans);
   font-size: var(--fs-xs);
   font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .history-filter-btn:hover {
   border-color: var(--accent);
   color: var(--text);
+  background: var(--surface-hover);
 }
 
 .history-filter-btn.active {
-  background: var(--accent-soft);
+  background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -1540,9 +1564,10 @@ a.btn {
 
 .history-detail-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  flex-wrap: wrap;
 }
 
 .history-detail-title-row {
@@ -2129,7 +2154,43 @@ details.history-section[open] > summary {
 .secrets-modal {
   max-width: 680px;
   max-height: calc(100vh - 2.5rem);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.secrets-modal .modal-header {
+  padding: 1.25rem 1.5rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.modal-scroll-body {
+  padding: 1rem 1.5rem 1.5rem;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.callback-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: var(--space-1) 0;
+}
+
+.callback-url-code {
+  padding: 0.3rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  word-break: break-all;
 }
 
 .secrets-form {
@@ -2855,6 +2916,14 @@ a.btn {
 
 .btn-delete {
   color: var(--text-muted);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.btn-delete:hover:not(:disabled) {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 

@@ -460,6 +460,7 @@ export function CiFailureCard({
             className="btn btn-sm"
           >
             Ver en GitHub
+            <Icon name="arrowUpRight" />
           </a>
         ) : null}
         {failure.runId ? (

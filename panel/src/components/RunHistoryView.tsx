@@ -142,6 +142,7 @@ export function RunHistoryDetail({
             onClick={() => onOpenLive(detail.runId)}
           >
             Ver en vivo
+            <Icon name="arrow" />
           </button>
         </div>
       </header>
@@ -190,7 +191,7 @@ export function RunHistoryDetail({
                 className="btn btn-primary"
               >
                 Abrir PR #{detail.pullRequest.number} en GitHub
-                <Icon name="arrow" />
+                <Icon name="arrowUpRight" />
               </a>
             ) : (
               <span className="history-unsafe-url">

@@ -9,7 +9,7 @@ import {
 } from '../api/client'
 import type { CommitChecksState, RunChecksResponse } from '../api/generated'
 import { CI_APP_PERMISSION_ADVICE } from './CiWatchView'
-import { Loading, StatusBadge, type Tone } from './StatusBadge'
+import { Icon, Loading, StatusBadge, type Tone } from './StatusBadge'
 
 export const COMMIT_CHECKS_STATE_LABELS: Record<CommitChecksState, string> = {
   Pending: 'Pendiente',
@@ -239,9 +239,10 @@ export function PullRequestChecks({
             href={checks.checksUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn btn-sm"
+            className="btn btn-ghost btn-sm"
           >
             Ver checks en GitHub
+            <Icon name="arrowUpRight" />
           </a>
         ) : null}
       </div>
