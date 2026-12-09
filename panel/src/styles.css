@@ -2410,8 +2410,8 @@ details.history-section[open] > summary {
   flex-wrap: wrap;
 }
 
-.github-connection a,
-.issue-row a {
+.github-connection a:not(.btn),
+.issue-row a:not(.btn) {
   color: var(--accent);
 }
 
@@ -2749,8 +2749,8 @@ a.btn {
   color: var(--text-muted);
 }
 
-.pr-checks-warning a,
-.pr-checks-list a {
+.pr-checks-warning a:not(.btn),
+.pr-checks-list a:not(.btn) {
   color: var(--accent);
 }
 
