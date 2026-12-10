@@ -330,3 +330,38 @@ export function extractLatestRiskClassification(
   }
   return latest
 }
+
+const FAILURE_REASON_LABELS: Record<string, string> = {
+  TestsFailed: 'Fallaron las pruebas',
+  NotAutomatable: 'No automatizable',
+  HostRestarted: 'Reinicio del servidor',
+  Cancelled: 'Cancelada',
+  BudgetExceeded: 'Límite de presupuesto',
+  ReviewRejected: 'Revisión rechazada',
+  BuildFailed: 'Falló la compilación',
+  ProviderError: 'Error del proveedor de IA',
+  TimedOut: 'Tiempo agotado',
+}
+
+/** Convierte un `objectKey` técnico (`ci:owner/repo@123`, `github:owner/repo#42`) en un título legible. */
+export function formatRunTitle(objectKey: string): string {
+  const trimmed = objectKey.trim()
+  if (trimmed.startsWith('ci:')) {
+    const withoutPrefix = trimmed.slice(3)
+    const atIndex = withoutPrefix.lastIndexOf('@')
+    return atIndex > 0 ? withoutPrefix.slice(0, atIndex) : withoutPrefix
+  }
+  if (trimmed.startsWith('github:')) {
+    return trimmed.slice('github:'.length)
+  }
+  if (trimmed.startsWith('sentry:')) {
+    return trimmed.slice('sentry:'.length)
+  }
+  return trimmed
+}
+
+/** Traduce un código de motivo de fallo a español corto. */
+export function formatFailureReasonLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null
+  return FAILURE_REASON_LABELS[reason] ?? reason
+}

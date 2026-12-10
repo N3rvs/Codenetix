@@ -29,6 +29,8 @@ import {
   formatCostSubtext,
   formatDateTime,
   formatDuration,
+  formatFailureReasonLabel,
+  formatRunTitle,
   formatShortDateTime,
   getRunOrigin,
   groupVerdictsByRound,
@@ -801,6 +803,19 @@ export function RunHistoryView({
           ) : (
             filteredRuns.map((run) => {
               const origin = getRunOrigin(run.objectKey)
+              const failureLabel = formatFailureReasonLabel(run.failureReason)
+              const costLabel =
+                run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels)
+                  ? formatCostDisplay(run.cost)
+                  : null
+              const footerParts = [
+                failureLabel,
+                origin ? RUN_ORIGIN_LABELS[origin] : null,
+                `#${run.shortId}`,
+                formatDuration(run.createdAt, run.updatedAt),
+                costLabel,
+              ].filter((part): part is string => Boolean(part))
+
               return (
                 <div key={run.runId} className="run-row">
                   <button
@@ -811,32 +826,15 @@ export function RunHistoryView({
                   >
                     <div className="run-item-top">
                       <div className="run-object-key" title={run.objectKey}>
-                        {run.objectKey}
+                        {formatRunTitle(run.objectKey)}
                       </div>
                     </div>
                     <div className="run-item-top">
                       <RunStatusBadge state={run.state} stage={STATE_LABELS[run.state]} />
                       <span className="run-meta">{formatShortDateTime(run.createdAt)}</span>
                     </div>
-                    {run.failureReason ? (
-                      <div className="run-failure-tag">{run.failureReason}</div>
-                    ) : null}
-                    <div className="run-meta history-item-footer">
-                      <span>
-                        <span className="run-short-id">#{run.shortId}</span>
-                        {origin ? (
-                          <>
-                            {' '}
-                            <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
-                              {RUN_ORIGIN_LABELS[origin]}
-                            </span>
-                          </>
-                        ) : null}
-                      </span>
-                      <span>{formatDuration(run.createdAt, run.updatedAt)}</span>
-                      {run.cost && (run.cost.isEstimable || run.cost.hasUnpricedModels) ? (
-                        <span>{formatCostDisplay(run.cost)}</span>
-                      ) : null}
+                    <div className="run-summary-line" title={footerParts.join(' · ')}>
+                      {footerParts.join(' · ')}
                     </div>
                   </button>
                   <DeleteItemButton

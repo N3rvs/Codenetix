@@ -733,7 +733,8 @@ describe('Eventos y Ejecuciones de CI en el historial y terminal', () => {
         onLogout: () => undefined,
       }),
     )
-    expect(historyHtml).toContain('pill-origin-ci">CI</span>')
+    expect(historyHtml).toContain('CI · #1111cccc')
+    expect(historyHtml).toContain('acme/api')
     expect(historyHtml).toContain('ci:acme/api@77')
 
     const ignoredCi: IgnoredEventSummary = {

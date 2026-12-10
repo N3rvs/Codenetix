@@ -12,6 +12,8 @@ import {
   formatCostSubtext,
   formatDateTime,
   formatDuration,
+  formatFailureReasonLabel,
+  formatRunTitle,
   groupVerdictsByRound,
 } from '../history/runMetrics'
 
@@ -696,5 +698,14 @@ describe('RunHistoryView (listado con costes)', () => {
     expect(html).toContain('#2222bbbb')
     expect(html).toContain('#3333cccc')
     expect(html).not.toContain('No disponible')
+  })
+
+  it('formatea títulos de ejecución y motivos de fallo en español', () => {
+    expect(formatRunTitle('ci:n3rvs/codenetix@427627033')).toBe('n3rvs/codenetix')
+    expect(formatRunTitle('github:acme/web#42')).toBe('acme/web#42')
+    expect(formatRunTitle('sentry:org/proj@12345')).toBe('org/proj@12345')
+    expect(formatFailureReasonLabel('TestsFailed')).toBe('Fallaron las pruebas')
+    expect(formatFailureReasonLabel('NotAutomatable')).toBe('No automatizable')
+    expect(formatFailureReasonLabel('CustomUnknownReason')).toBe('CustomUnknownReason')
   })
 })

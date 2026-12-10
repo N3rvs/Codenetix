@@ -13,6 +13,7 @@ import {
   clearStoredToken,
   confirmGitHubRedirectUri,
   COOKIE_SESSION_TOKEN,
+  deleteHistoryItem,
   readCsrfCookie,
   describeAuthReturn,
   describeGitHubReturn,
@@ -47,9 +48,17 @@ import { SetupWizard } from './components/SetupWizard'
 import { LiveTerminal } from './components/LiveTerminal'
 import { LaunchWorkModal } from './components/LaunchWorkModal'
 import { CiWatchView } from './components/CiWatchView'
+import { CleanupButton, DeleteItemButton, RUNS_NOUN } from './components/HistoryCleanup'
 import { RunHistoryView } from './components/RunHistoryView'
 import { healthFromSettings, SecretsSettings } from './components/SecretsSettings'
-import { formatCostDisplay, formatShortDateTime, getRunOrigin, RUN_ORIGIN_LABELS } from './history/runMetrics'
+import {
+  formatCostDisplay,
+  formatFailureReasonLabel,
+  formatRunTitle,
+  formatShortDateTime,
+  getRunOrigin,
+  RUN_ORIGIN_LABELS,
+} from './history/runMetrics'
 import { selectDefaultNodeId, type TerminalScopeMode } from './terminal/stageOutput'
 import {
   applyTheme,
@@ -558,6 +567,33 @@ function LivePanel({
     [refreshRuns],
   )
 
+  const handleDeleteLiveRun = useCallback(
+    async (runId: string) => {
+      try {
+        await deleteHistoryItem(token, 'runs', runId)
+        setRuns((prev) => {
+          const next = prev.filter((r) => r.runId !== runId)
+          if (selectedRunIdRef.current === runId) {
+            setEvents([])
+            setSelectedNodeId(null)
+            setHasManualNodeSelection(false)
+            lastContiguousSeqRef.current = 0
+            setSelectedRunId(next[0]?.runId ?? null)
+          }
+          return next
+        })
+        setHistoryRuns((prev) => prev.filter((r) => r.runId !== runId))
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onLogout(err.message)
+          return
+        }
+        throw err
+      }
+    },
+    [token, onLogout],
+  )
+
   const handleOpenLiveFromHistory = useCallback(
     (runId: string) => {
       const fromHistory = historyRuns.find((r) => r.runId === runId)
@@ -968,6 +1004,11 @@ function LivePanel({
               {loadingRuns ? 'Actualizando…' : 'Actualizar'}
             </button>
           </div>
+          {runs.length > 0 ? (
+            <div className="history-cleanup-row">
+              <CleanupButton token={token} noun={RUNS_NOUN} onCleaned={() => void refreshRuns()} onLogout={onLogout} />
+            </div>
+          ) : null}
           <div className="runs-list">
             {runs.length === 0 ? (
               loadingRuns ? (
@@ -987,41 +1028,48 @@ function LivePanel({
             ) : (
               runs.map((run) => {
                 const origin = getRunOrigin(run.objectKey)
+                const failureLabel = formatFailureReasonLabel(run.failureReason)
+                const footerParts = [
+                  failureLabel,
+                  origin ? RUN_ORIGIN_LABELS[origin] : null,
+                  `#${run.shortId}`,
+                ].filter((part): part is string => Boolean(part))
+
                 return (
-                  <button
-                    key={run.runId}
-                    type="button"
-                    aria-current={run.runId === selectedRunId ? 'true' : undefined}
-                    className={`run-item${run.runId === selectedRunId ? ' selected' : ''}`}
-                    onClick={() => {
-                      if (run.runId !== selectedRunId) {
-                        setEvents([])
-                        setSelectedNodeId(null)
-                        setHasManualNodeSelection(false)
-                        lastContiguousSeqRef.current = 0
-                        setSelectedRunId(run.runId)
-                      }
-                    }}
-                  >
-                    <div className="run-object-key" title={run.objectKey}>
-                      {run.objectKey}
-                    </div>
-                    <div className="run-item-top">
-                      <RunStatusBadge state={run.state} stage={STATE_LABELS[run.state]} />
-                      <span className="run-meta">{formatShortDateTime(run.createdAt)}</span>
-                    </div>
-                    <div className="run-meta">
-                      <span className="run-short-id">#{run.shortId}</span>
-                      {origin ? (
-                        <>
-                          {' '}
-                          <span className={origin === 'ci' ? 'pill pill-origin-ci' : 'pill'}>
-                            {RUN_ORIGIN_LABELS[origin]}
-                          </span>
-                        </>
-                      ) : null}
-                    </div>
-                  </button>
+                  <div key={run.runId} className="run-row">
+                    <button
+                      type="button"
+                      aria-current={run.runId === selectedRunId ? 'true' : undefined}
+                      className={`run-item${run.runId === selectedRunId ? ' selected' : ''}`}
+                      onClick={() => {
+                        if (run.runId !== selectedRunId) {
+                          setEvents([])
+                          setSelectedNodeId(null)
+                          setHasManualNodeSelection(false)
+                          lastContiguousSeqRef.current = 0
+                          setSelectedRunId(run.runId)
+                        }
+                      }}
+                    >
+                      <div className="run-item-top">
+                        <div className="run-object-key" title={run.objectKey}>
+                          {formatRunTitle(run.objectKey)}
+                        </div>
+                      </div>
+                      <div className="run-item-top">
+                        <RunStatusBadge state={run.state} stage={STATE_LABELS[run.state]} />
+                        <span className="run-meta">{formatShortDateTime(run.createdAt)}</span>
+                      </div>
+                      <div className="run-summary-line" title={footerParts.join(' · ')}>
+                        {footerParts.join(' · ')}
+                      </div>
+                    </button>
+                    <DeleteItemButton
+                      what={`la Ejecución #${run.shortId}`}
+                      disabledReason={isRunFinished(run.state) ? undefined : 'Solo puedes borrar Ejecuciones terminadas.'}
+                      onDelete={() => handleDeleteLiveRun(run.runId)}
+                    />
+                  </div>
                 )
               })
             )}

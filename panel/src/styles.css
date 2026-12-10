@@ -828,10 +828,10 @@ a.btn {
 .runs-list {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-2);
+  padding: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 
 .run-item {
@@ -839,23 +839,35 @@ a.btn {
   text-align: left;
   padding: var(--space-3);
   border-radius: var(--radius);
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
   color: var(--text);
   font: inherit;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .run-item:hover {
-  background: var(--surface-elevated);
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
 }
 
 .run-item.selected {
   background: var(--surface-elevated);
   border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-sm);
+}
+
+.run-summary-line {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .run-item-top {
@@ -1450,7 +1462,7 @@ a.btn {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
-  opacity: 0;
+  opacity: 0.6;
   transition: opacity 0.12s ease;
 }
 
@@ -2855,6 +2867,14 @@ a.btn {
 
 .btn-delete {
   color: var(--text-muted);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.btn-delete:hover:not(:disabled) {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 
